@@ -75,7 +75,7 @@ MANUSCRIPT_METHODS <- c(
   "",
   "ℓᵢ is evaluated on a fixed grid of log dispersions from log(10⁻⁶) to log(10³) with spacing 0.25. Normal CDF differences assign the prior mass to grid cells, and the marginal objective is Σᵢ log Σₕ Lᵢ(zₕ) P(zᵢ ∈ cell h | mᵢ, τ²), with Lᵢ the relative likelihood. PASs with weakly informative likelihoods therefore contribute less, boundary gene-wise estimates are retained, and no uniform bias correction is needed. [18]",
   "",
-  "The parameters are estimated by bound-constrained L-BFGS-B with analytic gradients (at most 1,000 iterations; the gradient is checked against central differences at every fitted optimum, with the largest discrepancy below 10⁻³ relative to the larger of the gradient size and √n, n being the number of PASs, required), with a₀ ∈ [10⁻⁸, 10³], a₁ ∈ [10⁻⁸, 10⁸], b ∈ [0.5, 3.5] and τ² ∈ [0.01, 16]. The lower bound 0.01 regularizes against collapse of τ² to zero and is identical in the cutoff search and in the final moderation; an estimate at the bound is flagged. The estimated τ² is the prior variance used in DESeq2's MAP shrinkage and is compared with DESeq2's conventional 0.25 floor in a reference analysis. That DESeq2 uses the intended prior variance is verified for every fitted view: re-running the MAP step with the stored prior variance reproduces the final dispersions (median absolute log change below 0.01; exact equality is not expected because the rerun uses the final GLM means), and re-running it with four times that variance changes them at least five times more. Numerical adequacy is checked for every comparison at k*: the LE and REM fits are repeated from several starting values, with the grid spacing halved and with the τ² bound reduced tenfold, and the changes in log likelihood, trend parameters and τ² are checked automatically. [1–3]",
+  "The parameters are estimated by bound-constrained L-BFGS-B with analytic gradients (at most 1,000 iterations; the gradient is checked against central differences at every fitted optimum, with the largest discrepancy below 10⁻³ relative to the larger of the gradient size and √n, n being the number of PASs, required), with a₀ ∈ [10⁻⁸, 10³], a₁ ∈ [10⁻⁸, 10⁸], b ∈ [0.5, 3.5] and τ² ∈ [0.01, 16]. The lower bound 0.01 regularizes against collapse of τ² to zero and is identical in the cutoff search and in the final moderation; an estimate at the bound is flagged. The estimated τ² is the prior variance used in DESeq2's MAP shrinkage and is compared with DESeq2's conventional 0.25 floor in a reference analysis. That DESeq2 uses the intended prior variance is verified for every fitted view: re-running the MAP step with the stored prior variance with the fitted means that step originally used (saved before the Wald test replaces them) reproduces the final dispersions exactly (maximum absolute log change below 10⁻⁸), and re-running it with four times that variance changes most of them. Numerical adequacy is checked for every comparison at k*: the LE and REM fits are repeated from several starting values, with the grid spacing halved and with the τ² bound reduced tenfold, and the changes in log likelihood, trend parameters and τ² are checked automatically. [1–3]",
   "",
   "## Cutoff selection",
   "",
@@ -87,7 +87,7 @@ MANUSCRIPT_METHODS <- c(
   "",
   "For each comparison the Original (pooled hierarchical moderation, one population) and the two EVS partitions use the same raw counts, size factors, design and gene-wise dispersions. The hierarchical model is fitted to the PASs of each view; its trend and τ² are supplied to DESeq2 (dispersionFunction, estimateDispersionsMAP), and DESeq2's dispersion-outlier rule and Wald test are retained. [1, 2]",
   "",
-  "One Cook's-distance exclusion list is derived from the Original (DESeq2's default rule) and applied to every view and model; excluded PASs enter neither the tests nor the empirical null, higher criticism or HBFSS. Benjamini–Hochberg (BH) adjustment is applied per comparison and test, across the Original's PASs or across the LE and REM PASs combined, without independent filtering; experiment-wide BH across the PASs of all four comparisons is reported in addition. Calls follow the definitions of the published analysis. A Standard call requires the ordinary two-sided Wald test of β = 0 at BH < 0.10 and |apeglm log₂FC| ≥ 1; this fold-change rule is applied identically to every model, and Wald BH < 0.10 calls at any effect size are reported in full as a supplementary result (every PAS with its effect size and call support, and the 3′aTWAS genes reached, separating genes with a Standard call from genes reached only by small-effect calls). A Strong call requires DESeq2's greaterAbs test of |β| > 1 at BH < 0.10 and |apeglm log₂FC| ≥ 1. For weak effects, DESeq2's lessAbs test of |β| < 1 addresses the composite null hypothesis |β| ≥ 1; a PAS with lessAbs BH < 0.20 and |apeglm log₂FC| < 1 is Weak-CNH, and a final Weak call additionally requires HBFSS support (below), which supplies the evidence that the effect is non-zero. Standard and Weak calls are therefore disjoint. Because the Wald statistic is referred to the standard normal although the dispersions are estimated from five animals per group, a Standard (t) call is reported beside every Standard call: the same statistic referred to a t distribution with degrees of freedom equal to the number of samples minus the number of design coefficients (DESeq2's useT default; 8 in the rat comparisons), with the same BH level and |apeglm log₂FC| ≥ 1 rule. No FDR claim is made for the union of the call types. [1, 4, 5, 15]",
+  "One Cook's-distance exclusion list is derived from the Original (DESeq2's default rule) and applied to every view and model; excluded PASs enter neither the tests nor the empirical null, higher criticism or HBFSS. Benjamini–Hochberg (BH) adjustment is applied per comparison and test, across the Original's PASs or across the LE and REM PASs combined, without independent filtering; experiment-wide BH across the PASs of all four comparisons is reported in addition. Calls follow the definitions of the published analysis. A Standard call requires the ordinary two-sided Wald test of β = 0 at BH < 0.10 and |apeglm log₂FC| ≥ 1; this fold-change rule is applied identically to every model, and Wald BH < 0.10 calls at any effect size are reported in full as a supplementary result (every PAS with its effect size and call support, and the 3′aTWAS genes reached, separating genes with a Standard call from genes reached only by small-effect calls). A Strong call requires DESeq2's greaterAbs test of |β| > 1 at BH < 0.10 and |apeglm log₂FC| ≥ 1. For weak effects, DESeq2's lessAbs test of |β| < 1 addresses the composite null hypothesis |β| ≥ 1; a PAS with lessAbs BH < 0.20 and |apeglm log₂FC| < 1 is Weak-CNH, and a final Weak call additionally requires HBFSS support (below), which supplies the evidence that the effect is non-zero. Because that evidence comes from HBFSS, which carries no FDR guarantee, Weak calls are exploratory: they are reported as small-effect candidates, not as FDR-controlled discoveries. Standard and Weak calls are disjoint (|apeglm log₂FC| ≥ 1 versus < 1). Because the Wald statistic is referred to the standard normal although the dispersions are estimated from five animals per group, a Standard (t) call is reported beside every Standard call: the same statistic referred to a t distribution with degrees of freedom equal to the number of samples minus the number of design coefficients (DESeq2's useT default; 8 in the rat comparisons), with the same BH level and |apeglm log₂FC| ≥ 1 rule. No FDR claim is made for the union of the call types. [1, 4, 5, 15]",
   "",
   "Fold changes are shrunk with apeglm for interpretation and visualization, with the prior scale adapted within each view. The shrunken (posterior) log₂FC enters the effect-size rules of the Standard, Strong and Weak calls and the HBFSS score. [1, 6]",
   "",
@@ -109,7 +109,7 @@ MANUSCRIPT_METHODS <- c(
   "",
   "Label permutation of the observed data is not used: permuting animals within a comparison dilutes but does not remove real treatment effects, so it provides no true null. Error rates are estimated from simulations with known truth and from real-data null splits of an independent dataset (External validation).",
   "",
-  "Negative binomial simulation. Counts are simulated from one comparison's fitted parameters (RT4 vs ZT10 by default): PAS means, size factors, the fitted pooled or LE/REM trends and prior variances, and PAS dependence through a sample-level effect shared by the PASs of a gene (SD 0.10 on the log scale). Seven scenarios: a complete null and effects (2% of PASs at each of |log₂FC| = 0.5, 1 and 2) under homogeneous dispersion; null and effects with two dispersion populations as fitted (the only scenarios generated from the EVS populations); effects with continuous heterogeneity (a PAS-level shift of log dispersion, SD 0.8); and null and effects with PC1 unrelated to dispersion (the two fitted populations assigned to PASs at random with respect to the ranking, so a PC1-ranked split cannot recover them). All scenarios use the base comparison's design (five animals per group) and sequencing depth. All models are applied to every data set: DESeq2 default, harmonized DESeq2, edgeR robust QL, pooled hierarchical (median-of-ratios and TMM), PC1 EVS, variance split, random partition and the adaptive procedure (plus the PC1–PC2 split and continuous-rank moderation in the publication profile). Reported per model and scenario as the Monte Carlo mean with a 95% interval (mean ± 1.96 SE; for the empirical FDR an empirical-Bernstein interval, below): empirical FDR (mean false discovery proportion, zero when there are no discoveries), the probability of any false discovery, power overall and by effect size, false-positive rate, specificity, precision, false non-discovery rate, bias and root mean squared error of the final dispersions (log scale) and of the log₂ fold changes, coverage of Wald 95% intervals, the empirical FDR, power and specificity of the Standard (t) calls, the empirical FDR and power of the Strong and Weak calls against their own truths and the empirical FDR, power (sensitivity) and specificity of the HBFSS flags against all non-null PASs, the area under the ROC curve for ranking non-null PASs by the HBFSS score and by the theoretical-null p-value of the same Wald statistic, runtime, memory, failures and how often the adaptive procedure selects EVS. Because the false discovery proportion is bounded and is often zero in every replicate, its interval is the empirical-Bernstein 95% interval [31], which keeps a non-zero width in that case, instead of a normal approximation. With a prespecified tolerance of 2.5 percentage points, a method's FDR is classified as acceptable when the upper bound is at most 12.5%, unacceptable when the lower bound exceeds 12.5%, and inconclusive otherwise; with the development settings almost every result is inconclusive. A simulated data set whose analysis fails is re-analysed up to twice; a replicate that still fails is counted as failed for every model (attempted, successful and failed numbers are reported), never as zero discoveries. EVS is judged to gain only if its power is higher while its FDR is classified as acceptable. The design and reporting follow Morris et al. [27]",
+  "Negative binomial simulation. Counts are simulated from one comparison's fitted parameters (RT4 vs ZT10 by default): PAS means, size factors, the fitted pooled or LE/REM trends and prior variances, and PAS dependence through a sample-level effect shared by the PASs of a gene (SD 0.10 on the log scale). Seven scenarios: a complete null and effects (2% of PASs at each of |log₂FC| = 0.5, 1 and 2) under homogeneous dispersion; null and effects with two dispersion populations as fitted (the only scenarios generated from the EVS populations); effects with continuous heterogeneity (a PAS-level shift of log dispersion, SD 0.8); and null and effects with PC1 unrelated to dispersion (the two fitted populations assigned to PASs at random with respect to the ranking, so a PC1-ranked split cannot recover them). All scenarios use the base comparison's design (five animals per group) and sequencing depth. All models are applied to every data set: DESeq2 default, harmonized DESeq2, edgeR robust QL, pooled hierarchical (median-of-ratios and TMM), PC1 EVS, variance split, random partition and the adaptive procedure (plus the PC1–PC2 split and continuous-rank moderation in the publication profile). Reported per model and scenario as the Monte Carlo mean with a 95% interval (mean ± 1.96 SE; for the empirical FDR an empirical-Bernstein interval, below): empirical FDR (mean false discovery proportion, zero when there are no discoveries), the probability of any false discovery, power overall and by effect size, false-positive rate, specificity, precision, false non-discovery rate, bias and root mean squared error of the final dispersions (log scale) and of the log₂ fold changes, coverage of Wald 95% intervals, the empirical FDR, power and specificity of the Standard (t) calls, the empirical FDR and power of Wald BH < 0.10 calls at any effect size (the endpoint to which BH's guarantee formally applies, reported so that methods can be compared without the fold-change rule), the empirical FDR and power of the Strong and Weak calls against their own truths and the empirical FDR, power (sensitivity) and specificity of the HBFSS flags against all non-null PASs, the area under the ROC curve for ranking non-null PASs by the HBFSS score and by the theoretical-null p-value of the same Wald statistic, runtime, memory, failures and how often the adaptive procedure selects EVS. Because the false discovery proportion is bounded and is often zero in every replicate, its interval is the empirical-Bernstein 95% interval [31], which keeps a non-zero width in that case, instead of a normal approximation; this interval and the classification below are computed separately for Standard, Standard (t) and Wald BH < 0.10 at any effect size. With a prespecified tolerance of 2.5 percentage points, a method's FDR is classified as acceptable when the upper bound is at most 12.5%, unacceptable when the lower bound exceeds 12.5%, and inconclusive otherwise; with the development settings almost every result is inconclusive. A simulated data set whose analysis fails is re-analysed up to twice; a replicate that still fails is counted as failed for every model (attempted, successful and failed numbers are reported), never as zero discoveries. EVS is judged to gain only if its power is higher while its FDR is classified as acceptable. The design and reporting follow Morris et al. [27]",
   "",
   "Cutoff stability. Biological replicates are resampled within each arm by leaving one animal out per arm (25 subsets per comparison). Resampling with replacement is available but duplicates animals, which DESeq2 would treat as independent replicates. For each subset, k*, the PC1 ranking, LE membership and size, the trends and prior variances, the pooled-versus-split decision and the Standard discoveries are recomputed; reported are the median k* and its 2.5–97.5% range, LE size, the LE Jaccard similarity and the Spearman correlation of union depths with the full data, the variability of τ² and of the trend exponents, the frequency with which EVS is selected, and the proportion of full-data discoveries reproduced. No cutoff is chosen retrospectively.",
   "",
@@ -121,7 +121,7 @@ MANUSCRIPT_METHODS <- c(
   "",
   "GEO GSE100349 (rat WTTS-seq, the same 3′-end protocol and species as the primary study; Control versus OB, four animals per group, PAS table as deposited; one unlabelled total row removed) has no known truth. Reported are each method's discoveries, k* and the pooled-versus-split decision.",
   "",
-  "GEO GSE151173 (mouse liver 3′ mRNA-seq every 4 h, ZT02–ZT22, six animals per time point; only the wild-type animals are used, each sampled once) provides two benchmarks. A real-data null: at each time point the six animals are split three versus three (10 distinct splits per time point, 60 in all; the development profile analyses 12, taken in turn from the six time points so that every time point is represented); genotype, time and tissue are identical, so every discovery is false and no simulation assumption is involved. For each model the Standard, Standard (t) and HBFSS calls, the share of splits with any call and the specificity (1 − calls / PASs tested) are reported, so the real-data specificity of HBFSS is measured directly alongside its simulated sensitivity and specificity. Replication with independent animals: for ZT14 versus ZT02 (antiphase, prespecified) the animals are divided into two disjoint halves of three plus three; each method is applied to half A, and half B supplies a reference defined independently of EVS, the PASs called (BH < 0.10) by both DESeq2 default and edgeR robust QL. Reported are the share of the reference recovered in half A and the share of half-A discoveries with the same sign and p < 0.05 in half B under both conventional methods, for the Standard, Standard (t) and HBFSS calls. Because the reference is built from conventional methods it can favour them; it is not ground truth, and observed discovery comparisons are not validated power.",
+  "GEO GSE151173 (mouse liver 3′ mRNA-seq every 4 h, ZT02–ZT22, six animals per time point; only the wild-type animals are used, each sampled once) provides two benchmarks. A real-data null: at each time point the six animals are split three versus three (10 distinct splits per time point, 60 in all; the development profile analyses 12, taken in turn from the six time points so that every time point is represented); genotype, time and tissue are identical, so every discovery is false and no simulation assumption is involved. For each model the Standard, Standard (t), any-effect-size Wald BH < 0.10 and HBFSS calls, the share of splits with any call and the specificity (1 − calls / PASs tested) are reported, so the real-data specificity of HBFSS is measured directly alongside its simulated sensitivity and specificity. Replication with independent animals: for ZT14 versus ZT02 (antiphase, prespecified) the animals are divided into two disjoint halves of three plus three; each method is applied to half A, and half B supplies a reference defined independently of EVS, the PASs called (BH < 0.10) by both DESeq2 default and edgeR robust QL. Reported are the share of the reference recovered in half A and the share of half-A discoveries with the same sign and p < 0.05 in half B under both conventional methods, for the Standard, any-effect-size Wald BH < 0.10, Standard (t) and HBFSS calls. Because the reference is built from conventional methods it can favour them; it is not ground truth, and observed discovery comparisons are not validated power.",
   "",
   "## Time-course model",
   "",
@@ -2238,19 +2238,20 @@ verify_prior_variance_used <- function(dds) {
   pv <- attr(f, "dispPriorVar")
   if (is.null(pv) || !is.finite(pv)) return(list(ok = FALSE, detail = "no stored prior variance"))
   d0 <- S4Vectors::mcols(dds)$dispersion
-  same <- suppressMessages(DESeq2::estimateDispersionsMAP(dds, dispPriorVar = pv, quiet = TRUE))
-  wide <- suppressMessages(DESeq2::estimateDispersionsMAP(dds, dispPriorVar = 4 * pv, quiet = TRUE))
+  # Rerun the MAP step with the fitted means it originally used (saved before
+  # the Wald test overwrote them): the same prior variance must reproduce the
+  # final dispersions exactly, and 4x the prior variance must change them.
+  mu0 <- S4Vectors::metadata(dds)$mu_dispersion
+  if (is.null(mu0)) return(list(ok = FALSE, detail = "fitted means of the MAP step were not stored"))
+  dd <- dds; SummarizedExperiment::assays(dd, withDimnames = FALSE)[["mu"]] <- mu0
+  same <- suppressMessages(DESeq2::estimateDispersionsMAP(dd, dispPriorVar = pv, quiet = TRUE))
+  wide <- suppressMessages(DESeq2::estimateDispersionsMAP(dd, dispPriorVar = 4 * pv, quiet = TRUE))
   d1 <- S4Vectors::mcols(same)$dispersion; d4 <- S4Vectors::mcols(wide)$dispersion
-  # The rerun uses the final GLM means stored by the Wald test, not the
-  # first-pass means of the original MAP step, so exact equality is not
-  # expected: the rerun must agree closely (median |log ratio| < 0.01), and a
-  # 4x prior variance must move the dispersions far more than that.
-  dev_same <- stats::median(abs(log(d1) - log(d0)), na.rm = TRUE)
-  dev_wide <- stats::median(abs(log(d4) - log(d0)), na.rm = TRUE)
-  ok_same <- is.finite(dev_same) && dev_same < 0.01
-  list(ok = ok_same && is.finite(dev_wide) && dev_wide > 5 * dev_same,
-       detail = sprintf("prior variance %.4f: same-variance rerun median |log change| %.2g; 4x variance %.2g",
-                        pv, dev_same, dev_wide))
+  dev_same <- max(abs(log(d1) - log(d0)), na.rm = TRUE)
+  changed_wide <- mean(abs(log(d4) - log(d0)) > 1e-6, na.rm = TRUE)
+  list(ok = is.finite(dev_same) && dev_same < 1e-8 && is.finite(changed_wide) && changed_wide > 0.5,
+       detail = sprintf("prior variance %.4f: same-variance rerun max |log change| %.2g (exact reproduction); 4x variance changes %.1f%% of dispersions",
+                        pv, dev_same, 100 * changed_wide))
 }
 
 # The fitted latent variance tau^2, bounded below by prior_floor
@@ -2298,7 +2299,11 @@ fit_view_model <- function(count_mat, coldata, dataset_name, size_factors = NULL
   # parametric gamma-GLM trend, with DESeq2's automatic fall-back to a local fit.
   dds <- if (identical(trend, "power")) estimate_dispersions_with_trend(dds, size_factors, gene_dds, prior_floor, basis) else
     suppressMessages(DESeq2::estimateDispersions(apply_size_factors(dds, size_factors), fitType = "parametric", quiet = TRUE))
+  # The Wald test overwrites the fitted means; keep the ones the MAP step used
+  # so the dispersion check can rerun that step exactly.
+  mu_dispersion <- SummarizedExperiment::assays(dds)[["mu"]]
   dds <- DESeq2::nbinomWaldTest(dds, quiet = TRUE)
+  S4Vectors::metadata(dds)$mu_dispersion <- mu_dispersion
   SIGNIFICANCE_CALLS$wald <- SIGNIFICANCE_CALLS$wald + 1L
 
   # The three DESeq2 tests with independentFiltering = FALSE and
@@ -2505,7 +2510,8 @@ classify_view <- function(fit, hc_p_threshold, hbfss_threshold, annot_df, lean =
 
   # Published definitions: Standard = Wald BH < 0.10 and |apeglm LFC| >= 1;
   # Strong = greaterAbs(1) BH < 0.10 and |apeglm LFC| >= 1; Weak-CNH = lessAbs(1)
-  # BH < 0.20 and |apeglm LFC| < 1; final Weak = Weak-CNH and HBFSS.
+  # BH < 0.20 and |apeglm LFC| < 1; final Weak = Weak-CNH and HBFSS (exploratory:
+  # its non-zero evidence comes from HBFSS, which has no FDR guarantee).
   finite_lfc <- is.finite(res_df$lfc_shrunk)
   abs_shrunk_lfc <- abs(res_df$lfc_shrunk)
   big <- finite_lfc & abs_shrunk_lfc >= lfc_boundary
@@ -3106,6 +3112,7 @@ flags_from_p <- function(feature_id, pvalue, lfc, se = NA_real_, padj = NULL, di
     qq[ok] <- stats::p.adjust(pvalue[ok], "BH"); qq } else padj
   data.frame(View = "all", feature_id = as.character(feature_id), pvalue = pvalue, padj_global = q,
              Standard = !is.na(q) & q < BH_FDR_STANDARD & is.finite(lfc) & abs(lfc) >= lfc_boundary,
+             Standard_any = !is.na(q) & q < BH_FDR_STANDARD,
              Strong = NA, Weak = NA, HBFSS = NA,
              log2FoldChange = lfc, lfcSE = se, dispersion_final = dispersion, stringsAsFactors = FALSE)
 }
@@ -4411,6 +4418,9 @@ discovery_flags <- function(res_list) {
   # Standard with the t-based Wald p-value (same statistic, t reference, df = n - p).
   d$padjT_global <- bh(d$pvalue_t)
   d$Standard_t <- !is.na(d$padjT_global) & d$padjT_global < BH_FDR_STANDARD & big
+  # Wald BH < 0.10 at any effect size (no |LFC| rule): the endpoint to which
+  # BH's FDR guarantee formally applies.
+  d$Standard_any <- !is.na(d$padj_global) & d$padj_global < BH_FDR_STANDARD
   d
 }
 
@@ -7055,6 +7065,8 @@ null_metrics <- function(f) {
   # On a true null every call is false: specificity = 1 - calls / PASs tested.
   data.frame(PAS_tested = nrow(f), Standard = sum(f$Standard %in% TRUE), Any_Standard = any(f$Standard %in% TRUE),
              Specificity_Standard = if (nrow(f)) 1 - sum(f$Standard %in% TRUE) / nrow(f) else NA_real_,
+             Standard_any = if (is.null(f$Standard_any) || all(is.na(f$Standard_any))) NA_integer_ else sum(f$Standard_any %in% TRUE),
+             Any_Standard_any = if (is.null(f$Standard_any) || all(is.na(f$Standard_any))) NA else any(f$Standard_any %in% TRUE),
              Standard_t = if (is.null(f$Standard_t) || all(is.na(f$Standard_t))) NA_integer_ else sum(f$Standard_t %in% TRUE),
              Any_Standard_t = if (is.null(f$Standard_t) || all(is.na(f$Standard_t))) NA else any(f$Standard_t %in% TRUE),
              HBFSS = if (is.null(hb)) NA_integer_ else sum(hb), Any_HBFSS = if (is.null(hb)) NA else any(hb),
@@ -7143,6 +7155,8 @@ simulation_metrics <- function(f, sim) {
     Specificity = if (sum(!nz)) 1 - sum(call & !nz) / sum(!nz) else NA_real_,
     Precision = if (sum(call)) sum(call & nz) / sum(call) else NA_real_,
     FNDR = if (sum(!call)) sum(!call & nz) / sum(!call) else NA_real_,
+    FDP_Standard_any = if (is.null(f$Standard_any)) NA_real_ else fdp(f$Standard_any, nz),
+    TPR_Standard_any = if (is.null(f$Standard_any)) NA_real_ else tpr(f$Standard_any, nz),
     FDP_Standard_t = if (is.null(f$Standard_t)) NA_real_ else fdp(f$Standard_t, nz),
     TPR_Standard_t = if (is.null(f$Standard_t)) NA_real_ else tpr(f$Standard_t, nz),
     Specificity_Standard_t = if (is.null(f$Standard_t) || all(is.na(f$Standard_t)) || !sum(!nz)) NA_real_ else 1 - sum((f$Standard_t %in% TRUE) & !nz) / sum(!nz),
@@ -7176,7 +7190,7 @@ mc_summary <- function(d, groups) {
   se <- function(x) { x <- x[is.finite(x)]; if (length(x) > 1L) stats::sd(x) / sqrt(length(x)) else NA_real_ }
   mn <- function(x) { x <- x[is.finite(x)]; if (length(x)) mean(x) else NA_real_ }
   vars <- c("FDP", "TPR", "FPR", "Specificity", "Precision", "FNDR", "FDP_Strong", "TPR_Strong", "FDP_Weak", "TPR_Weak", "FDP_HBFSS", "TPR_HBFSS",
-            "FDP_Standard_t", "TPR_Standard_t", "Specificity_Standard_t", "Specificity_HBFSS", "AUC_Wald", "AUC_HBFSS", "Dispersion_log_bias", "Dispersion_log_RMSE", "LFC_bias_nonzero", "LFC_RMSE", "LFC_RMSE_nonzero",
+            "FDP_Standard_any", "TPR_Standard_any", "FDP_Standard_t", "TPR_Standard_t", "Specificity_Standard_t", "Specificity_HBFSS", "AUC_Wald", "AUC_HBFSS", "Dispersion_log_bias", "Dispersion_log_RMSE", "LFC_bias_nonzero", "LFC_RMSE", "LFC_RMSE_nonzero",
             "CI95_coverage", "TPR_weak", "TPR_moderate", "TPR_strong", "Discoveries", "Seconds")
   out <- lapply(split(d, d[groups], drop = TRUE), function(z) {
     r <- z[1, groups, drop = FALSE]; r$Attempted <- nrow(z); r$Failed <- sum(z$Failed)
@@ -7186,7 +7200,11 @@ mc_summary <- function(d, groups) {
       m <- mn(z[[v]]); e <- se(z[[v]])
       r[[v]] <- m; r[[paste0(v, "_lo95")]] <- m - 1.96 * e; r[[paste0(v, "_hi95")]] <- m + 1.96 * e
     }
-    if (nrow(z) && "FDP" %in% names(z)) { b <- eb_interval(z$FDP); r$FDP_lo95 <- b[1]; r$FDP_hi95 <- b[2] }
+    # Empirical-Bernstein intervals for every FDR endpoint.
+    for (v in intersect(c("FDP", "FDP_Standard_t", "FDP_Standard_any"), names(z))) {
+      x <- z[[v]]
+      if (nrow(z) && any(is.finite(x))) { b <- eb_interval(x[is.finite(x)]); r[[paste0(v, "_lo95")]] <- b[1]; r[[paste0(v, "_hi95")]] <- b[2] }
+    }
     r
   })
   out <- dplyr::bind_rows(out)
@@ -7195,9 +7213,14 @@ mc_summary <- function(d, groups) {
   out$FDR_interval <- "empirical Bernstein 95%"
   out$FDR_tolerance <- FDR_TOLERANCE
   thr <- BH_FDR_STANDARD + FDR_TOLERANCE
-  out$FDR_assessment <- ifelse(!is.finite(out$FDP_hi95) | !is.finite(out$FDP_lo95), "Inconclusive",
-                               ifelse(out$FDP_hi95 <= thr, "Acceptable",
-                                      ifelse(out$FDP_lo95 > thr, "Unacceptable", "Inconclusive")))
+  assess <- function(lo, hi) ifelse(!is.finite(hi) | !is.finite(lo), "Inconclusive",
+                                    ifelse(hi <= thr, "Acceptable", ifelse(lo > thr, "Unacceptable", "Inconclusive")))
+  out$FDR_assessment <- assess(out$FDP_lo95, out$FDP_hi95)
+  for (v in c("FDP_Standard_t", "FDP_Standard_any")) {
+    tag <- sub("^FDP_", "", v)
+    out[[paste0("FDR_assessment_", tag)]] <- if (paste0(v, "_hi95") %in% names(out))
+      ifelse(is.finite(out[[v]]), assess(out[[paste0(v, "_lo95")]], out[[paste0(v, "_hi95")]]), NA_character_) else NA_character_
+  }
   out
 }
 
@@ -7207,7 +7230,7 @@ mc_summary <- function(d, groups) {
 # key covers the scenario, replicate, seed, number of PASs, base comparison,
 # models, bootstrap size and SIM_CACHE_VERSION; bump SIM_CACHE_VERSION whenever
 # the fitting or call definitions change. SEQUENCE_SIM_CACHE=0 disables reuse.
-SIM_CACHE_VERSION <- "v10-paper-calls-t-wald"
+SIM_CACHE_VERSION <- "v11-paper-calls-t-wald-anylfc"
 sim_cache_dir <- function() {
   if (identical(Sys.getenv("SEQUENCE_SIM_CACHE", "1"), "0")) return(NULL)
   root <- Sys.getenv("SEQUENCE_REPO_ROOT", "")
@@ -7894,7 +7917,7 @@ run_external_validation <- function(annot_df) {
           Discoveries_A = length(disc), Reference_B = length(ref),
           Recovered = length(intersect(disc, ref)), Recovery = if (length(ref)) length(intersect(disc, ref)) / length(ref) else NA_real_,
           Replicated = sum(rp), Replication_rate = if (length(disc)) mean(rp) else NA_real_,
-          rep_extra(f, "Standard_t", "t"), rep_extra(f, "HBFSS", "HBFSS"))
+          rep_extra(f, "Standard_any", "any_LFC"), rep_extra(f, "Standard_t", "t"), rep_extra(f, "HBFSS", "HBFSS"))
       }
       message(sprintf("[external] GSE151173 replication split %d done", j))
     }
@@ -7909,6 +7932,7 @@ run_external_validation <- function(annot_df) {
                        Mean_TypeI_p01 = mean(TypeI_p01), Median_KS_D = stats::median(KS_D),
                        Mean_Specificity_Standard = mean(Specificity_Standard),
                        Mean_Standard_t = mean(Standard_t), Prob_any_Standard_t = mean(Any_Standard_t),
+                       Mean_Standard_any = mean(Standard_any), Prob_any_Standard_any = mean(Any_Standard_any),
                        Mean_HBFSS = mean(HBFSS), Max_HBFSS = if (all(is.na(HBFSS))) NA_integer_ else max(HBFSS, na.rm = TRUE),
                        Prob_any_HBFSS = mean(Any_HBFSS), Mean_Specificity_HBFSS = mean(Specificity_HBFSS), .groups = "drop")
     save_csv(as.data.frame(s), file.path(summary_table_dir, "Table_External_Validation_Null_Summary.csv"))
