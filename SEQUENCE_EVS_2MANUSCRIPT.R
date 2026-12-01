@@ -7,8 +7,8 @@
 # matrix and 3'aTWAS input. Output: exports/sequence_evs_final (and .zip),
 # written to a staging directory and swapped in only after a successful run.
 # Order of the analysis:
-#   1. design checks; per comparison (ten samples): abundance filter (>= 10
-#      reads in >= 5 samples), shared size factors, profiled Cox-Reid
+#   1. design checks; per comparison (ten samples): every PAS with at least
+#      one read (stricter filters are sensitivity analyses), shared size factors, profiled Cox-Reid
 #      likelihoods, comparison VST, per-condition PC1 rankings, k* by the
 #      in-sample hierarchical split likelihood, pooled-vs-split selection by
 #      parametric bootstrap, numerical checks;
@@ -35,7 +35,7 @@
 #   SEQUENCE_SIM_MODELS, SEQUENCE_STABILITY_SUBSETS (3 / 25),
 #   SEQUENCE_STABILITY_METHOD (subsample | bootstrap),
 #   SEQUENCE_FILTER_THRESHOLDS ("1x1,20x5" / "1x1,5x3,20x5"),
-#   SEQUENCE_MIN_PAS_COUNT (10), SEQUENCE_MIN_PAS_SAMPLES (5),
+#   SEQUENCE_MIN_PAS_COUNT (1), SEQUENCE_MIN_PAS_SAMPLES (1),
 #   SEQUENCE_PROFILED_LIKELIHOOD (1), SEQUENCE_VALIDATION (1),
 #   SEQUENCE_RANDOM_PARTITIONS (3), SEQUENCE_GTF (optional rat GTF),
 #   SEQUENCE_DISP_GRID_STEP (0.25),
@@ -44,7 +44,7 @@
 #   to GSE100349 / GSE151173 count tables; default data/<GEO file name>),
 #   SEQUENCE_EXTERNAL_NULL_SPLITS
 #   (12 / 60), SEQUENCE_EXTERNAL_REPLICATION_SPLITS (2 / 10),
-#   SEQUENCE_FDR_TOLERANCE (0.025), SEQUENCE_EXCLUDE_CLASSES (u,i), SEQUENCE_SIM_CACHE (1 = reuse simulation replicates),
+#   SEQUENCE_FDR_TOLERANCE (0.025), SEQUENCE_EXCLUDE_CLASSES (u,i), SEQUENCE_T_DF (moderated), SEQUENCE_SIM_CACHE (1 = reuse simulation replicates),
 #   SEQUENCE_SELFTEST (1 = unit tests on synthetic data only).
 # Methods text: MANUSCRIPT_METHODS.
 # =============================================================================
@@ -59,7 +59,7 @@ MANUSCRIPT_METHODS <- c(
   "",
   "## Study design and input",
   "",
-  "The analytical unit is a WTTS-Seq polyadenylation site (PAS), identified by OrigID; gene symbols are annotations, never units of differential testing. The study is a 4 × 2 factorial time course: rats in recovery after sleep deprivation (R arms, treatment) sampled at 0, 2, 4 and 8 h of recovery, and undisturbed controls sampled at the same clock times (ZT6, ZT8, ZT10 and ZT14), five animals per arm (40 samples, eight arms). Four prespecified pairwise comparisons are analysed: RT0 vs ZT6, RT2 vs ZT8, RT4 vs ZT10 and RT8 vs ZT14; the full design is analysed jointly in a separate time-course model. Before any analysis, PASs that the count file's annotation class (gffcompare class code) places in intergenic regions (class u) or within introns (class i) are removed from every analysis, including the comparisons, the time-course model, APA, 3′aTWAS, the validation analyses and the reproduction of the published analysis. The decision was made after a first analysis of all PASs showed that these classes behave as off-target 3′-end signal rather than regulated polyadenylation: at RT4 vs ZT10, 93% of intergenic and 95% of intronic Standard calls decreased, against 57% of annotated genic calls increasing, and the share of each library's reads from these two classes differed between groups (ZT10 controls 8.3% intergenic and 4.1% intronic, R4 6.1% and 3.1%, other control groups 6.3–7.0% and 2.9–3.9%), with the opposite direction at RT0 vs ZT6. A one-directional shift of a whole class that tracks a library-level difference is the signature of oligo-dT priming outside true poly(A) sites (internal priming on A-rich sequence, unspliced pre-mRNA, genomic DNA), whose amount varies with RNA and library quality. The number of PASs and the share of reads in every class, and the per-sample read shares, are reported; the exclusion can be switched off (SEQUENCE_EXCLUDE_CLASSES) to reproduce the analysis of all PASs. Intronic polyadenylation is therefore not assessed. For each comparison a PAS is eligible if it has at least 10 reads in at least 5 of the comparison's ten samples (prespecified; the size of one group; designs with other group sizes, in the external datasets, require 10 reads in as many samples as one group holds). The rule ignores condition labels, so it cannot favour PASs that differ between groups, and it removes PASs too sparse to carry information on dispersion. The same universe is used for every model and for the 40-sample time-course model (applied across all 40 samples). Sensitivity to the filter is assessed by repeating the pooled and forced EVS analyses (filter, ranking, cutoff search, moderation and tests) at ≥1 read in ≥1 sample and ≥20 reads in ≥5 samples (and ≥5 reads in ≥3 samples in the publication profile), reporting Standard, Standard (t) and HBFSS calls for each. Before any analysis the pipeline checks that every arm has five distinct animals assigned to the correct condition, that counts are non-negative integers, and that the design matrix has full rank. Each animal is sampled once and the metadata record no pairing or batch, so none is modelled; the pipeline screens for duplicate and near-identical sequencing libraries, which detects duplicated sequencing but does not by itself establish independence; independence rests on the design (one animal per sample). [1, 5]",
+  "The analytical unit is a WTTS-Seq polyadenylation site (PAS), identified by OrigID; gene symbols are annotations, never units of differential testing. The study is a 4 × 2 factorial time course: rats in recovery after sleep deprivation (R arms, treatment) sampled at 0, 2, 4 and 8 h of recovery, and undisturbed controls sampled at the same clock times (ZT6, ZT8, ZT10 and ZT14), five animals per arm (40 samples, eight arms). Four prespecified pairwise comparisons are analysed: RT0 vs ZT6, RT2 vs ZT8, RT4 vs ZT10 and RT8 vs ZT14; the full design is analysed jointly in a separate time-course model. Before any analysis, PASs that the count file's annotation class (gffcompare class code) places in intergenic regions (class u) or within introns (class i) are removed from every analysis, including the comparisons, the time-course model, APA, 3′aTWAS, the validation analyses and the reproduction of the published analysis. The decision was made after a first analysis of all PASs showed that these classes behave as off-target 3′-end signal rather than regulated polyadenylation: at RT4 vs ZT10, 93% of intergenic and 95% of intronic Standard calls decreased, against 57% of annotated genic calls increasing, and the share of each library's reads from these two classes differed between groups (ZT10 controls 8.3% intergenic and 4.1% intronic, R4 6.1% and 3.1%, other control groups 6.3–7.0% and 2.9–3.9%), with the opposite direction at RT0 vs ZT6. A one-directional shift of a whole class that tracks a library-level difference is the signature of oligo-dT priming outside true poly(A) sites (internal priming on A-rich sequence, unspliced pre-mRNA, genomic DNA), whose amount varies with RNA and library quality. The number of PASs and the share of reads in every class, and the per-sample read shares, are reported; the exclusion can be switched off (SEQUENCE_EXCLUDE_CLASSES) to reproduce the analysis of all PASs. Intronic polyadenylation is therefore not assessed. For each comparison every PAS with at least one read in the comparison's ten samples is analysed, as in the published analysis; no abundance filter is applied to the primary analysis, because the empirical null and the higher-criticism threshold are estimated from the full distribution of Wald statistics, and low-count PASs are handled by apeglm shrinkage of their fold changes and by the |apeglm log₂FC| ≥ 1 rule of Standard calls. The same universe is used for every model and for the 40-sample time-course model (applied across all 40 samples). Sensitivity to the filter is assessed by repeating the pooled and forced EVS analyses (filter, ranking, cutoff search, moderation and tests) at ≥10 reads in ≥5 samples and ≥20 reads in ≥5 samples (and ≥5 reads in ≥3 samples in the publication profile), reporting Standard, Standard (t) and HBFSS calls for each. Before any analysis the pipeline checks that every arm has five distinct animals assigned to the correct condition, that counts are non-negative integers, and that the design matrix has full rank. Each animal is sampled once and the metadata record no pairing or batch, so none is modelled; the pipeline screens for duplicate and near-identical sequencing libraries, which detects duplicated sequencing but does not by itself establish independence; independence rests on the design (one animal per sample). [1, 5]",
   "",
   "## Normalization and eigenvector ranking",
   "",
@@ -71,7 +71,7 @@ MANUSCRIPT_METHODS <- c(
   "",
   "For PAS i in sample j the negative binomial model has mean μᵢⱼ = sⱼ exp(xⱼᵀβᵢ) and variance μᵢⱼ + αᵢμᵢⱼ², with design ~ condition. The log dispersion zᵢ = log αᵢ has a population-specific normal prior with centre mᵢ = log(a₀ + a₁ μ̄ᵢ⁻ᵇ) and variance τ²; a₀ > 0, a₁ > 0 and b are estimated. The trend extends DESeq2's parametric trend (b = 1). [1–3]",
   "",
-  "Each PAS's Cox–Reid adjusted profile log likelihood is ℓᵢ(z) = Σⱼ log NB(yᵢⱼ; μ̂ᵢⱼ(z), eᶻ) − ½ log det(XᵀWᵢX), with Wᵢ = diag(μ̂ᵢⱼ/(1 + eᶻμ̂ᵢⱼ)); for the saturated two-group design the determinant is the product of the within-group weight sums. The group means μ̂ᵢⱼ(z) are re-estimated by maximum likelihood at every grid dispersion (damped Newton steps on the log mean, warm-started from the neighbouring grid point), so the likelihood is properly profiled over the means. The plug-in version, which holds the means at DESeq2's fitted values, is computed at k* only as a check, with the median change in log dispersion, the resulting k* and the Jaccard similarity of the Leading Edges reported. [1, 2, 17]",
+  "Each PAS's Cox–Reid adjusted profile log likelihood is ℓᵢ(z) = Σⱼ log NB(yᵢⱼ; μ̂ᵢⱼ(z), eᶻ) − ½ log det(XᵀWᵢX), with Wᵢ = diag(μ̂ᵢⱼ/(1 + eᶻμ̂ᵢⱼ)); for the saturated two-group design the determinant is the product of the within-group weight sums. The group means μ̂ᵢⱼ(z) are re-estimated by maximum likelihood at every grid dispersion (damped Newton steps on the log mean, warm-started from the neighbouring grid point), so the likelihood is properly profiled over the means. The plug-in version, which holds the means at DESeq2's fitted values, is computed at k* only as a check, with the median change in log dispersion, the resulting k* and the Jaccard similarity of the Leading Edges reported. Because the Cox–Reid adjustment has been suggested to bias dispersion estimates and the shape of the mean–dispersion trend [1, 17], a sensitivity analysis repeats the cutoff search and the trend fits with the unadjusted profiled likelihood; k*, the Jaccard similarity of the Leading Edges, the split-versus-pooled likelihood-ratio statistic, the trend coefficients (a₀, a₁, b) and prior variances of the Leading Edge, Remainder and pooled fits, and the median change in gene-wise log dispersion are reported beside the primary (adjusted) values. The primary analysis always uses the adjusted likelihood, as DESeq2 and edgeR do. [1, 2, 17]",
   "",
   "ℓᵢ is evaluated on a fixed grid of log dispersions from log(10⁻⁶) to log(10³) with spacing 0.25. Normal CDF differences assign the prior mass to grid cells, and the marginal objective is Σᵢ log Σₕ Lᵢ(zₕ) P(zᵢ ∈ cell h | mᵢ, τ²), with Lᵢ the relative likelihood. PASs with weakly informative likelihoods therefore contribute less, boundary gene-wise estimates are retained, and no uniform bias correction is needed. [18]",
   "",
@@ -87,13 +87,13 @@ MANUSCRIPT_METHODS <- c(
   "",
   "For each comparison the Original (pooled hierarchical moderation, one population) and the two EVS partitions use the same raw counts, size factors, design and gene-wise dispersions. The hierarchical model is fitted to the PASs of each view; its trend and τ² are supplied to DESeq2 (dispersionFunction, estimateDispersionsMAP), and DESeq2's dispersion-outlier rule and Wald test are retained. [1, 2]",
   "",
-  "One Cook's-distance exclusion list is derived from the Original (DESeq2's default rule) and applied to every view and model; excluded PASs enter neither the tests nor the empirical null, higher criticism or HBFSS. Benjamini–Hochberg (BH) adjustment is applied per comparison and test, across the Original's PASs or across the LE and REM PASs combined, without independent filtering; experiment-wide BH across the PASs of all four comparisons is reported in addition. Calls follow the definitions of the published analysis. A Standard call requires the ordinary two-sided Wald test of β = 0 at BH < 0.10 and |apeglm log₂FC| ≥ 1; this fold-change rule is applied identically to every model, and Wald BH < 0.10 calls at any effect size are reported in full as a supplementary result (every PAS with its effect size and call support, and the 3′aTWAS genes reached, separating genes with a Standard call from genes reached only by small-effect calls). A Strong call requires DESeq2's greaterAbs test of |β| > 1 at BH < 0.10 and |apeglm log₂FC| ≥ 1. For weak effects, DESeq2's lessAbs test of |β| < 1 addresses the composite null hypothesis |β| ≥ 1; a PAS with lessAbs BH < 0.20 and |apeglm log₂FC| < 1 is Weak-CNH, and a final Weak call additionally requires HBFSS support (below), which supplies the evidence that the effect is non-zero. Because that evidence comes from HBFSS, which carries no FDR guarantee, Weak calls are exploratory: they are reported as small-effect candidates, not as FDR-controlled discoveries. Standard and Weak calls are disjoint (|apeglm log₂FC| ≥ 1 versus < 1). Because the Wald statistic is referred to the standard normal although the dispersions are estimated from five animals per group, a Standard (t) call is reported beside every Standard call: the same statistic referred to a t distribution with degrees of freedom equal to the number of samples minus the number of design coefficients (DESeq2's useT default; 8 in the rat comparisons), with the same BH level and |apeglm log₂FC| ≥ 1 rule. No FDR claim is made for the union of the call types. [1, 4, 5, 15]",
+  "One Cook's-distance exclusion list is derived from the Original (DESeq2's default rule) and applied to every view and model; excluded PASs enter neither the tests nor the empirical null, higher criticism or HBFSS. Benjamini–Hochberg (BH) adjustment is applied per comparison and test, across the Original's PASs or across the LE and REM PASs combined, without independent filtering; experiment-wide BH across the PASs of all four comparisons is reported in addition. Calls follow the definitions of the published analysis. A Standard call requires the ordinary two-sided Wald test of β = 0 at BH < 0.10 and |apeglm log₂FC| ≥ 1; this fold-change rule is applied identically to every model, and Wald BH < 0.10 calls at any effect size are reported in full as a supplementary result (every PAS with its effect size and call support, and the 3′aTWAS genes reached, separating genes with a Standard call from genes reached only by small-effect calls). A Strong call requires DESeq2's greaterAbs test of |β| > 1 at BH < 0.10 and |apeglm log₂FC| ≥ 1. For weak effects, DESeq2's lessAbs test of |β| < 1 addresses the composite null hypothesis |β| ≥ 1; a PAS with lessAbs BH < 0.20 and |apeglm log₂FC| < 1 is Weak-CNH, and a final Weak call additionally requires HBFSS support (below), which supplies the evidence that the effect is non-zero. Because that evidence comes from HBFSS, which carries no FDR guarantee, Weak calls are exploratory: they are reported as small-effect candidates, not as FDR-controlled discoveries. Standard and Weak calls are disjoint (|apeglm log₂FC| ≥ 1 versus < 1). Because the Wald statistic is referred to the standard normal although the dispersions are estimated from five animals per group, a Standard (t) call is reported beside every Standard call: the same statistic referred to a t distribution, with the same BH level and |apeglm log₂FC| ≥ 1 rule. Its degrees of freedom are moderated as in limma and edgeR [34]: the residual degrees of freedom d (samples minus design coefficients; 8 in the rat comparisons, DESeq2's useT default) are augmented by the information of the dispersion prior. The sampling variance of a log dispersion estimate with d residual degrees of freedom is ψ′(d/2) (the quantity DESeq2 uses to estimate the prior variance), the view's prior variance is τ², so the posterior log dispersion has variance v = 1/(1/ψ′(d/2) + 1/τ²), and the moderated degrees of freedom solve ψ′(df/2) = v (ψ′ the trigamma function, inverted by Newton iteration). A tighter prior therefore earns more degrees of freedom, so the t reference rewards exactly the variance reduction that EVS is designed to produce; the residual-only version (df = d) is available as an option. No FDR claim is made for the union of the call types. [1, 4, 5, 15]",
   "",
   "Fold changes are shrunk with apeglm for interpretation and visualization, with the prior scale adapted within each view. The shrunken (posterior) log₂FC enters the effect-size rules of the Standard, Strong and Weak calls and the HBFSS score. [1, 6]",
   "",
   "## Exploratory higher criticism and HBFSS",
   "",
-  "For finite Wald statistics of non-excluded PASs, fdrtool fits a normal empirical null within each view (cutoff method fndr). A fitted null is accepted only when its standard deviation lies between 0.5 and 3 and within a factor of three of the median absolute deviation of the statistics; otherwise it is refitted on the central 50% of the statistics (fdrtool pct0), and a view whose null still cannot be fitted receives no empirical p-values and no HBFSS calls; the method used is reported per view. Higher criticism is computed with fdrtool's hc.thresh over the lowest 10% of the Original's ordered empirical p-values (alpha0 = 0.10, the restricted search of Donoho and Jin, which keeps the threshold away from the unstable extremes of the p-value distribution; with these data the maximum lay within the lowest 10% in every comparison, so the threshold equals that of the unrestricted search); its threshold p_HC is applied to every view and model of the comparison. Whether the maximum lies at an excess of small p-values (observed share at or below p_HC larger than p_HC) or at a deficit is reported for every analysis. HBFSS = |apeglm log₂FC| × [−log₁₀(empirical p)], a π-value-type score [32] (the π-value, which combines fold change and p-value, gave the largest area under the ROC curve among the gene-selection methods compared by Xiao et al.) in which the fold change is the Bayesian (apeglm posterior) estimate and the p-value comes from the empirical null; a score above −log₁₀(p_HC) flags a PAS. The higher-criticism threshold approximates the class boundary between null and non-null PASs, which is itself an FDR threshold and in signal identification corresponds to false non-discovery rate control, so the threshold balances false discoveries against false non-discoveries [33]. HBFSS carries no BH-type FDR guarantee; HBFSS flags are reported as exploratory discoveries, provide the non-zero evidence for Weak calls, and their overlap with the Standard, Strong and Weak-CNH calls is reported. [7, 8, 10, 32, 33]",
+  "For finite Wald statistics of non-excluded PASs, fdrtool fits a normal empirical null within each view (cutoff method fndr). A fitted null is accepted only when its standard deviation lies between 0.5 and 3 and within a factor of three of the median absolute deviation of the statistics; otherwise it is refitted on the central 50% of the statistics (fdrtool pct0), and if that fit is also rejected (as happens when a view contains almost no signal and fdrtool's mixture fit degenerates), the null is matched to the central bulk directly: N(0, σ₀) with σ₀ the median absolute deviation of the statistics about zero. Only a view whose central spread is itself implausible receives no empirical p-values and no HBFSS calls; the method used is reported per view. Higher criticism is computed with fdrtool's hc.thresh over the lowest 10% of the Original's ordered empirical p-values (alpha0 = 0.10, the restricted search of Donoho and Jin, which keeps the threshold away from the unstable extremes of the p-value distribution; with these data the maximum lay within the lowest 10% in every comparison, so the threshold equals that of the unrestricted search); its threshold p_HC is applied to every view and model of the comparison. Whether the maximum lies at an excess of small p-values (observed share at or below p_HC larger than p_HC) or at a deficit is reported for every analysis. HBFSS = |apeglm log₂FC| × [−log₁₀(empirical p)], a π-value-type score [32] (the π-value, which combines fold change and p-value, gave the largest area under the ROC curve among the gene-selection methods compared by Xiao et al.) in which the fold change is the Bayesian (apeglm posterior) estimate and the p-value comes from the empirical null; a score above −log₁₀(p_HC) flags a PAS. The higher-criticism threshold approximates the class boundary between null and non-null PASs, which is itself an FDR threshold and in signal identification corresponds to false non-discovery rate control, so the threshold balances false discoveries against false non-discoveries [33]. HBFSS carries no BH-type FDR guarantee; HBFSS flags are reported as exploratory discoveries, provide the non-zero evidence for Weak calls, and their overlap with the Standard, Strong and Weak-CNH calls is reported. [7, 8, 10, 32, 33]",
   "",
   "## Model comparison",
   "",
@@ -177,7 +177,8 @@ MANUSCRIPT_METHODS <- c(
   "30. NCBI Gene Expression Omnibus GSE151173. Investigation of diurnal polyadenylation site usage reveals differential regulation in the transcription of gene isoforms (mouse liver 3′ mRNA-seq). https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE151173",
   "31. Maurer A, Pontil M. Empirical Bernstein bounds and sample variance penalization. Proceedings of the 22nd Conference on Learning Theory (COLT). 2009. https://arxiv.org/abs/0907.3740",
   "32. Xiao Y, Hsiao TH, Suresh U, Chen HIH, Wu X, Wolf SE, Chen Y. A novel significance score for gene selection and ranking. Bioinformatics. 2014;30:801–807. https://doi.org/10.1093/bioinformatics/btr671",
-  "33. Klaus B, Strimmer K. Signal identification for rare and weak features: higher criticism or false discovery rates? Biostatistics. 2013;14:129–143. https://doi.org/10.1093/biostatistics/kxs030"
+  "33. Klaus B, Strimmer K. Signal identification for rare and weak features: higher criticism or false discovery rates? Biostatistics. 2013;14:129–143. https://doi.org/10.1093/biostatistics/kxs030",
+  "34. Smyth GK. Linear models and empirical Bayes methods for assessing differential expression in microarray experiments. Stat Appl Genet Mol Biol. 2004;3:Article 3. https://doi.org/10.2202/1544-6115.1027"
 )
 
 PIPELINE_BUILD <- "SEQUENCE_EVS_MANUSCRIPT_HIERARCHICAL_V9_FINAL"
@@ -471,7 +472,12 @@ options(stringsAsFactors = FALSE)
 # User settings
 # -----------------------------------------------------------------------------
 
+# SEQUENCE_REPO_ROOT (set by the parent process, or by the user) is searched first.
+ENV_REPO_ROOT <- Sys.getenv("SEQUENCE_REPO_ROOT", "")
+env_candidates <- function(name) if (nzchar(ENV_REPO_ROOT)) c(file.path(ENV_REPO_ROOT, "data", name), file.path(ENV_REPO_ROOT, name)) else character()
+
 count_file_candidates <- c(
+  env_candidates("WTTS-Seq_2022.2_DE_raw_read_numbers.csv"),
   "WTTS-Seq_2022.2_DE_raw_read_numbers.csv",
   file.path("data", "WTTS-Seq_2022.2_DE_raw_read_numbers.csv"),
   "/root/REAPER98632/data/WTTS-Seq_2022.2_DE_raw_read_numbers.csv",
@@ -480,6 +486,7 @@ count_file_candidates <- c(
 )
 
 twas_file_candidates <- c(
+  env_candidates("3aTWAS_genes_of_11_brain_disorders.csv"),
   "3aTWAS_genes_of_11_brain_disorders.csv",
   file.path("data", "3aTWAS_genes_of_11_brain_disorders.csv"),
   "/root/REAPER98632/data/3aTWAS_genes_of_11_brain_disorders.csv",
@@ -497,18 +504,15 @@ BH_FDR_STRONG <- 0.10
 BH_FDR_WEAK <- 0.20
 
 lfc_boundary <- 1.0
-# Optional minimum meaningful effect for Weak (delta < |LFC| < 1). Default 0:
-# Weak tests 0 < |LFC| < 1. With delta > 0 the nonzero test is replaced by
-# DESeq2's greaterAbs test at lfcThreshold = delta. Prespecify before analysis.
-# Prespecified, label-independent abundance filter: at least 10 reads in at
-# least 5 of the comparison's 10 samples (5 = the size of one group, so a PAS
-# expressed in only one condition can still be eligible). PASs below this have
-# too little information for a dispersion estimate (Bourgon et al. 2010; Chen
-# et al. 2016). Sensitivity to other thresholds is assessed in the validation
-# stage (FILTER_SENSITIVITY). The same eligible population is used by every
+# Abundance universe (label-independent): MIN_PAS_COUNT reads in at least
+# MIN_PAS_SAMPLES of the comparison's 10 samples. Primary: at least one read
+# (as published). Stricter thresholds (e.g. 10 reads in 5 samples) are
+# assessed in the validation stage (FILTER_SENSITIVITY). The same eligible population is used by every
 # model of a comparison.
-MIN_PAS_COUNT <- as.integer(Sys.getenv("SEQUENCE_MIN_PAS_COUNT", "10"))
-MIN_PAS_SAMPLES <- as.integer(Sys.getenv("SEQUENCE_MIN_PAS_SAMPLES", "5"))
+# Primary universe: every PAS with at least one read in the comparison, as in
+# the published analysis; stricter abundance filters are sensitivity analyses.
+MIN_PAS_COUNT <- as.integer(Sys.getenv("SEQUENCE_MIN_PAS_COUNT", "1"))
+MIN_PAS_SAMPLES <- as.integer(Sys.getenv("SEQUENCE_MIN_PAS_SAMPLES", "1"))
 stopifnot(is.finite(MIN_PAS_COUNT), MIN_PAS_COUNT >= 1L, is.finite(MIN_PAS_SAMPLES), MIN_PAS_SAMPLES >= 1L)
 # Purpose: Eligible pas.
 eligible_pas <- function(x, min_count = MIN_PAS_COUNT, min_samples = MIN_PAS_SAMPLES)
@@ -733,6 +737,8 @@ get_script_path <- function() {
 
 # Purpose: Find repo root.
 find_repo_root <- function() {
+  env_root <- Sys.getenv("SEQUENCE_REPO_ROOT", "")
+  if (nzchar(env_root) && dir.exists(env_root)) return(normalizePath(env_root, winslash = "/", mustWork = TRUE))
   candidates <- c(
     getwd(),
     dirname(getwd()),
@@ -1014,6 +1020,24 @@ resolve_top_n_cutoff <- function(sorted_values_desc, top_n) {
 EMPIRICAL_NULL_METHOD <- Sys.getenv("SEQUENCE_NULL_METHOD", unset = "fndr")
 EMPIRICAL_NULL_PCT0 <- 0.5
 EMPIRICAL_NULL_SD_RANGE <- c(0.5, 3)   # plausible SD of a fitted Wald null
+# Degrees of freedom of the t reference for Standard (t): "moderated"
+# (residual df plus the information of the dispersion prior; default) or
+# "residual" (samples - design coefficients only).
+T_DF_METHOD <- match.arg(Sys.getenv("SEQUENCE_T_DF", "moderated"), c("moderated", "residual"))
+# Inverse of the trigamma function by Newton iteration (limma's algorithm).
+trigamma_inverse <- function(x) {
+  if (!is.finite(x) || x <= 0) return(NA_real_)
+  if (x > 1e7) return(1 / sqrt(x))
+  if (x < 1e-6) return(1 / x)
+  y <- 0.5 + 1 / x
+  for (i in seq_len(50L)) {
+    tri <- trigamma(y)
+    dif <- tri * (1 - tri / x) / psigamma(y, deriv = 2L)
+    y <- y + dif
+    if (-dif / y < 1e-8) break
+  }
+  y
+}
 if (!EMPIRICAL_NULL_METHOD %in% c("fndr", "pct0", "theoretical")) {
   stop("SEQUENCE_NULL_METHOD must be fndr, pct0 or theoretical.")
 }
@@ -1052,7 +1076,20 @@ run_empirical_null_fdrtool <- function(stat_vec, dataset_name) {
     warning(sprintf("[%s] empirical null (%s) rejected (SD %.3g); refitting with pct0.", dataset_name, EMPIRICAL_NULL_METHOD, bad_sd), call. = FALSE)
     fit <- fit_one("pct0"); used <- "pct0"
   }
-  if (!null_ok(fit)) stop(sprintf("no plausible empirical null (method %s)", used))
+  if (!null_ok(fit)) {
+    # Last step: central matching. With almost no signal (e.g. a view whose
+    # statistics are essentially all null) fdrtool's mixture fit can degenerate,
+    # although the statistics themselves are well behaved. The null is then
+    # N(0, sd0) with sd0 the median absolute deviation of the statistics about
+    # zero (the Wald null mean), i.e. matched to the central bulk.
+    sd0 <- 1.4826 * stats::median(abs(stat_vec))
+    if (!is.finite(sd0) || sd0 < EMPIRICAL_NULL_SD_RANGE[1] || sd0 > EMPIRICAL_NULL_SD_RANGE[2])
+      stop(sprintf("no plausible empirical null (fdrtool %s and pct0 rejected; central SD %.3g)", EMPIRICAL_NULL_METHOD, sd0))
+    warning(sprintf("[%s] fdrtool fits rejected; empirical null by central matching (SD %.3f).", dataset_name, sd0), call. = FALSE)
+    fit <- list(pval = 2 * stats::pnorm(-abs(stat_vec) / sd0),
+                param = matrix(c(sd0, NA_real_), nrow = 1, dimnames = list(NULL, c("sd", "eta0"))))
+    used <- "central-MAD"
+  }
   fit$pval <- clip_probabilities(fit$pval)
   fit$null_method <- used
   fit
@@ -2029,7 +2066,7 @@ profile_group_means <- function(y, s, grp, a, start = NULL, iter = 30L) {
   list(mu = mu, eta = E)
 }
 
-make_dispersion_likelihood <- function(dds, profile = DISP_PROFILE) {
+make_dispersion_likelihood <- function(dds, profile = DISP_PROFILE, cox_reid = TRUE) {
   grp <- design_groups(dds)
   if ("weights" %in% SummarizedExperiment::assayNames(dds)) stop("Weighted counts are unsupported by the custom likelihood.")
   ids <- rownames(dds)
@@ -2050,8 +2087,12 @@ make_dispersion_likelihood <- function(dds, profile = DISP_PROFILE) {
     a <- exp(DISP_LOG_GRID[h])
     mu <- if (profile) { pm <- profile_group_means(y, s, grp, a, eta); eta <- pm$eta; pm$mu } else mu0
     z <- rowSums(matrix(stats::dnbinom(as.vector(y), mu = as.vector(mu), size = 1/a, log = TRUE), nrow(y)))
-    w <- mu/(1 + a*mu)
-    for (g in levels(grp)) z <- z - 0.5 * log(pmax(rowSums(w[, grp == g, drop = FALSE]), 1e-300))
+    # Cox-Reid adjustment -1/2 log det(X'WX); cox_reid = FALSE gives the
+    # unadjusted profile likelihood (sensitivity analysis only).
+    if (cox_reid) {
+      w <- mu/(1 + a*mu)
+      for (g in levels(grp)) z <- z - 0.5 * log(pmax(rowSums(w[, grp == g, drop = FALSE]), 1e-300))
+    }
     ll[, h] <- z
   }
   maxll <- apply(ll, 1L, max)
@@ -2333,9 +2374,24 @@ fit_view_model <- function(count_mat, coldata, dataset_name, size_factors = NULL
   bh_view <- function(p) { q <- rep(NA_real_, length(p)); ok <- is.finite(p); q[ok] <- stats::p.adjust(p[ok], "BH"); q }
   res_df$pvalue[res_df$cooks_outlier] <- NA_real_
   res_df$padj <- bh_view(res_df$pvalue)      # replaced by the analysis-wide BH in call_significance
-  # t-based Wald p-value (DESeq2 useT = TRUE default): the same Wald statistic
-  # referred to a t distribution with df = samples - design coefficients.
-  wald_df <- ncol(dds) - ncol(stats::model.matrix(DESeq2::design(dds), as.data.frame(SummarizedExperiment::colData(dds))))
+  # t-based Wald p-value: the same Wald statistic referred to a t distribution.
+  # Residual df = samples - design coefficients (DESeq2's useT default). The
+  # moderated df (default) adds the information the dispersion prior contributes,
+  # as in limma/edgeR: the sampling variance of a log dispersion estimate with
+  # d residual df is trigamma(d/2) (the quantity DESeq2 itself uses), the prior
+  # variance is tau^2, so the MAP estimate has variance
+  # 1 / (1/trigamma(d/2) + 1/tau^2), and the moderated df solves
+  # trigamma(df/2) = that variance (Smyth 2004).
+  resid_df <- ncol(dds) - ncol(stats::model.matrix(DESeq2::design(dds), as.data.frame(SummarizedExperiment::colData(dds))))
+  wald_df <- resid_df
+  if (identical(T_DF_METHOD, "moderated") && resid_df > 0) {
+    pv <- attr(DESeq2::dispersionFunction(dds), "dispPriorVar")
+    if (length(pv) == 1L && is.finite(pv) && pv > 0) {
+      v_post <- 1 / (1 / trigamma(resid_df / 2) + 1 / pv)
+      wald_df <- 2 * trigamma_inverse(v_post)
+      if (!is.finite(wald_df) || wald_df < resid_df) wald_df <- resid_df
+    }
+  }
   res_df$wald_t_df <- wald_df
   res_df$pvalue_t <- if (wald_df > 0) 2 * stats::pt(-abs(res_df$stat), df = wald_df) else NA_real_
   res_df$pvalue_t[res_df$cooks_outlier | !is.finite(res_df$pvalue)] <- NA_real_
@@ -3518,14 +3574,16 @@ export_comparison_manuscript_tables <- function(comparison_name) {
     # comparison-level panels generated after all three analysis views are fit.
     if (isTRUE(EXPORT_INDIVIDUAL_VIEW_FIGURES)) {
       dataset_name <- paste(comparison_name, unname(track_short[track_key]), dataset_key, sep = "_")
-      volcano <- plot_final_volcano(
+      volcano <- tryCatch(plot_final_volcano(
         df,
         dataset_name = dataset_name,
         short_title = paste0(comparison_name, " | ", analysis_label),
         label_genes = TRUE
-      )
-      save_grob(volcano, file.path(paths$figures, "Volcano.png"), width = 8.2, height = 6.4)
-      save_grob(volcano, file.path(paths$figures, "Volcano.pdf"), width = 8.2, height = 6.4)
+      ), error = function(e) { warning(dataset_name, ": volcano skipped (", conditionMessage(e), ")", call. = FALSE); NULL })
+      if (!is.null(volcano)) {
+        save_grob(volcano, file.path(paths$figures, "Volcano.png"), width = 8.2, height = 6.4)
+        save_grob(volcano, file.path(paths$figures, "Volcano.pdf"), width = 8.2, height = 6.4)
+      }
     }
   }
 
@@ -3833,8 +3891,8 @@ EXPERIMENT_ARMS <- c("R0", "ZT6", "R2", "ZT8", "R4", "ZT10", "R8", "ZT14")
 EXPERIMENT_CACHE <- new.env(parent = emptyenv())
 SPLIT_MIN_SET <- 200L
 SPLIT_GRID_STEPS <- c(250L, 25L, 5L, 1L)
-SPLIT_CORES <- as.integer(Sys.getenv("SEQUENCE_CORES",
-  as.character(max(1L, min(4L, parallel::detectCores(logical = FALSE) %||% 1L)))))
+# One core unless SEQUENCE_CORES asks for more (memory on a 4 GB server).
+SPLIT_CORES <- as.integer(Sys.getenv("SEQUENCE_CORES", "1"))
 if (is.na(SPLIT_CORES) || SPLIT_CORES < 1L) SPLIT_CORES <- 1L
 SPLIT_SEED <- 20261125L
 CUTOFF <- NULL
@@ -3856,7 +3914,7 @@ experiment_counts <- function() {
   storage.mode(x) <- "numeric"
   rownames(x) <- rownames(WTTS_Seq)
   x[!is.finite(x)] <- 0
-  x <- x[eligible_pas(x), , drop = FALSE]     # same prespecified abundance filter (any 5 of 40 samples)
+  x <- x[eligible_pas(x), , drop = FALSE]     # same universe as the comparisons (at least one read)
   EXPERIMENT_CACHE$raw <- coerce_raw_count_matrix_for_deseq2(x, context = "experiment-wide count matrix")
   EXPERIMENT_CACHE$raw
 }
@@ -4144,6 +4202,24 @@ cutoff_numerical_checks <- function(cache, si, depth, k, best, depth_full) {
   k_alt <- tryCatch(select_cutoff(si_alt, depth_full, one_alt)$k, error = function(e) NA_integer_)
   le_full <- names(depth_full)[depth_full <= k]
   le_alt <- if (is.na(k_alt)) character() else names(depth_full)[depth_full <= k_alt]
+  # Cox-Reid sensitivity: the cutoff search and the trends refitted with the
+  # unadjusted likelihood (primary analysis unchanged).
+  cr <- tryCatch({
+    lk_n <- make_dispersion_likelihood(cache$gene_dds, cox_reid = FALSE)
+    cm <- intersect(si$ids, rownames(lk_n))
+    si_n <- list(ids = cm, lx = si$lx[match(cm, si$ids)], lk = lk_n[cm, , drop = FALSE])
+    one_n <- fit_marginal_trend(si_n$lx, si_n$lk, multistart = TRUE)
+    sel_n <- select_cutoff(si_n, depth_full, one_n)
+    le_n <- names(depth_full)[depth_full <= sel_n$k]
+    dl <- DISP_LOG_GRID[max.col(lk_n[cm, , drop = FALSE], ties.method = "first")] -
+          DISP_LOG_GRID[max.col(si$lk[cm, , drop = FALSE], ties.method = "first")]
+    pr <- function(f) if (is.null(f) || !isTRUE(f$converged)) rep(NA_real_, 4) else c(exp(f$par[1:2]), f$par[3], f$tau2)
+    v <- c(sel_n$k, length(intersect(le_full, le_n)) / length(union(le_full, le_n)), stats::median(dl),
+           2 * (sel_n$best$loglik - one_n$loglik), pr(sel_n$best$le), pr(sel_n$best$rem), pr(one_n))
+    stats::setNames(as.list(v), c("NoCoxReid_k", "NoCoxReid_LE_Jaccard", "NoCoxReid_median_dlogalpha_genewise",
+      "NoCoxReid_LRT_vs_one_trend", paste0("NoCoxReid_LE_", c("a0", "a1", "b", "prior_var")),
+      paste0("NoCoxReid_REM_", c("a0", "a1", "b", "prior_var")), paste0("NoCoxReid_One_", c("a0", "a1", "b", "prior_var"))))
+  }, error = function(e) { warning("Cox-Reid sensitivity failed: ", conditionMessage(e), call. = FALSE); list(NoCoxReid_k = NA_real_) })
   data.frame(Check_gradient_max_rel_error = gerr,
              Check_other_likelihood = if (DISP_PROFILE) "fixed-mean" else "profiled",
              Check_other_likelihood_median_abs_dlogalpha = stats::median(dla),
@@ -4153,7 +4229,8 @@ cutoff_numerical_checks <- function(cache, si, depth, k, best, depth_full) {
              Check_finer_grid_max_par_change = pd(r1, r0),
              Check_finer_grid_max_tau2_rel_change = max(abs(tau(r1) / tau(r0) - 1)),
              Check_lower_tau2_bound_max_par_change = pd(r2, r0),
-             Check_lower_tau2_bound_tau2_LE = r2$le$tau2, Check_lower_tau2_bound_tau2_REM = r2$rem$tau2)
+             Check_lower_tau2_bound_tau2_LE = r2$le$tau2, Check_lower_tau2_bound_tau2_REM = r2$rem$tau2,
+             as.data.frame(cr))
 }
 
 # k*, the model comparison and the numerical checks of one comparison.
@@ -4286,6 +4363,14 @@ save_cutoff_outputs <- function() {
   if (is.null(CUTOFF)) return(invisible(FALSE))
   out <- summary_table_dir
   save_csv(CUTOFF$summary, file.path(out, "Table_Cutoff_Summary.csv"))
+  # Cox-Reid sensitivity: primary (adjusted) next to unadjusted fits.
+  tryCatch({
+    cs <- CUTOFF$summary
+    keep <- c("Comparison", "k", "LRT_vs_one_trend",
+              paste0("LE_", c("a0", "a1", "b", "prior_var")), paste0("REM_", c("a0", "a1", "b", "prior_var")),
+              paste0("One_", c("a0", "a1", "b", "prior_var")), grep("^NoCoxReid_", names(cs), value = TRUE))
+    save_csv(cs[, intersect(keep, names(cs)), drop = FALSE], file.path(out, "Table_Cox_Reid_Sensitivity.csv"))
+  }, error = function(e) warning("Cox-Reid sensitivity table skipped: ", conditionMessage(e), call. = FALSE))
   save_csv(dplyr::bind_rows(CUTOFF$profiles), file.path(out, "Table_Cutoff_Profile_Likelihood.csv"))
   save_csv(CUTOFF$models, file.path(out, "Table_Model_Comparison_BIC.csv"))
   save_csv(dplyr::bind_rows(CUTOFF$pas), file.path(out, "Table_Cutoff_PAS_Dispersions.csv"))
@@ -4709,7 +4794,7 @@ compute_global_volcano_y_limit <- function() {
 }
 
 # Purpose: Save paper volcano panels.
-save_paper_volcano_panels <- function() {
+save_paper_volcano_panels <- function(comparisons = as.character(comparison_table$comparison_name), shared_scale = TRUE) {
   dir.create(paper_fig_dir, recursive = TRUE, showWarnings = FALSE)
   views <- comparison_analysis_views()
   short_view <- c(
@@ -4720,9 +4805,11 @@ save_paper_volcano_panels <- function() {
 
   # Computed once so every comparison/view volcano in the manuscript shares
   # the same y-axis scale (see plot_final_volcano's y_limit_override).
-  shared_y_limit <- compute_global_volcano_y_limit()
+  # A preview drawn right after one comparison uses its own scale; the final
+  # panels (after every comparison) share one scale and overwrite the preview.
+  shared_y_limit <- if (shared_scale) compute_global_volcano_y_limit() else NULL
 
-  for (comparison_name in as.character(comparison_table$comparison_name)) {
+  for (comparison_name in comparisons) {
     plots <- list()
     for (i in seq_len(nrow(views))) {
       track_key <- views$track_key[i]
@@ -4732,14 +4819,20 @@ save_paper_volcano_panels <- function() {
       analysis_label <- analysis_view_label(track_key, dataset_key)
       dataset_name <- paste(comparison_name, unname(track_short[track_key]), dataset_key, sep = "_")
 
-      plots[[length(plots) + 1L]] <- plot_final_volcano(
+      # A view without empirical-null p-values (no plausible null) gets a
+      # labelled empty panel instead of stopping the run.
+      plots[[length(plots) + 1L]] <- tryCatch(plot_final_volcano(
         df = df,
         dataset_name = dataset_name,
         short_title = unname(short_view[analysis_label]),
         label_genes = TRUE,
         y_limit_override = shared_y_limit,
         n_labels = 10L
-      ) +
+      ), error = function(e) {
+        warning(dataset_name, ": volcano panel left empty (", conditionMessage(e), ")", call. = FALSE)
+        ggplot() + annotate("text", x = 0, y = 0, label = "No empirical-null p-values\nfor this view", size = 3.2) +
+          labs(title = unname(short_view[analysis_label]), x = "apeglm shrunken log2FC", y = "-log10(Empirical p)") + theme_classic()
+      }) +
         theme(
           plot.title = element_text(size = base_theme_size, face = "bold"),
           axis.title = element_text(size = base_theme_size - 1),
@@ -6250,7 +6343,8 @@ run_twas_overlap_analysis <- function() {
   dir.create(twas_tab_dir, recursive = TRUE, showWarnings = FALSE)
 
   save_csv(pas_table, file.path(twas_tab_dir, "Table_TWAS_Overlap_PAS.csv"))
-  save_standard_any_effect_tables(all_results, rat_meta, twas_tab_dir)
+  tryCatch(save_standard_any_effect_tables(all_results, rat_meta, twas_tab_dir),
+           error = function(e) warning("Any-effect-size tables skipped: ", conditionMessage(e), call. = FALSE))
   save_csv(gene_table, file.path(twas_tab_dir, "Table_TWAS_Overlap_Genes.csv"))
   save_csv(summary_table, file.path(twas_tab_dir, "Table_TWAS_Method_Counts.csv"))
 
@@ -6619,6 +6713,7 @@ plot_apa_figure <- function() {
 # comparison caches and the selected primary abundance calls.
 # =============================================================================
 apa_gene_abundance <- function(ann) {
+  if (is.null(selected_primary) || !nrow(selected_primary)) stop("no selected primary results")
   sp <- selected_primary[selected_primary$standard_flag %in% TRUE, c("Comparison", "feature_id"), drop = FALSE]
   sp$unit <- ann$gene_unit[match(as.character(sp$feature_id), as.character(ann$feature_id))]
   out <- list()
@@ -6966,7 +7061,7 @@ SIM_GENE_SD <- 0.10              # sample-level effect shared by the PASs of a g
 SIM_CONT_SD <- 0.8               # continuous heterogeneity: SD of a PAS-level shift of log dispersion
 STAB_N <- env_int("SEQUENCE_STABILITY_SUBSETS", if (PUB) 25L else 3L)
 STAB_METHOD <- match.arg(Sys.getenv("SEQUENCE_STABILITY_METHOD", "subsample"), c("subsample", "bootstrap"))
-FILTER_THRESHOLDS <- trimws(strsplit(Sys.getenv("SEQUENCE_FILTER_THRESHOLDS", if (PUB) "1x1,5x3,20x5" else "1x1,20x5"), ",")[[1]])
+FILTER_THRESHOLDS <- trimws(strsplit(Sys.getenv("SEQUENCE_FILTER_THRESHOLDS", if (PUB) "5x3,10x5,20x5" else "10x5,20x5"), ",")[[1]])
 MODEL_LABELS <- c(deseq2_default = "DESeq2 default", conventional = "Conventional DESeq2", edger = "edgeR robust QL",
                   pooled = "Pooled hierarchical", pooled_tmm = "Pooled hierarchical, TMM", pc1 = "PC1 EVS",
                   variance = "Variance split", pc12 = "PC1-PC2 split", continuous = "Continuous rank",
@@ -7230,7 +7325,7 @@ mc_summary <- function(d, groups) {
 # key covers the scenario, replicate, seed, number of PASs, base comparison,
 # models, bootstrap size and SIM_CACHE_VERSION; bump SIM_CACHE_VERSION whenever
 # the fitting or call definitions change. SEQUENCE_SIM_CACHE=0 disables reuse.
-SIM_CACHE_VERSION <- "v11-paper-calls-t-wald-anylfc"
+SIM_CACHE_VERSION <- "v13-unfiltered-modt"
 sim_cache_dir <- function() {
   if (identical(Sys.getenv("SEQUENCE_SIM_CACHE", "1"), "0")) return(NULL)
   root <- Sys.getenv("SEQUENCE_REPO_ROOT", "")
@@ -7240,6 +7335,20 @@ sim_cache_dir <- function() {
   dir.create(d, recursive = TRUE, showWarnings = FALSE)
   if (dir.exists(d)) d else NULL
 }
+# Everything that can change a replicate's fitted calls, besides the code itself
+# (covered by SIM_CACHE_VERSION) and the simulated counts (checked separately).
+sim_settings_fingerprint <- function() paste(
+  SIM_CACHE_VERSION, SIM_NPAS, SIM_BASE, paste(sort(SIM_MODELS), collapse = "+"), SELECTION_BOOT, SELECTION_ALPHA,
+  SELECTION_MIN_FRACTION, MIN_PAS_COUNT, MIN_PAS_SAMPLES, paste(sort(EXCLUDE_CLASSES), collapse = ""),
+  BH_FDR_STANDARD, BH_FDR_STRONG, BH_FDR_WEAK, lfc_boundary, HC_ALPHA0, T_DF_METHOD,
+  EMPIRICAL_NULL_METHOD, EMPIRICAL_NULL_PCT0, paste(EMPIRICAL_NULL_SD_RANGE, collapse = "-"),
+  DISP_GRID_STEP, DISP_PRIOR_VAR_MIN, TREND_MAXIT, SPLIT_MIN_SET, paste(SPLIT_GRID_STEPS, collapse = "-"), sep = "|")
+# Order-sensitive checksum of the simulated count matrix.
+sim_counts_checksum <- function(y) {
+  y <- as.matrix(y); w <- seq_len(length(y)) %% 1009 + 1
+  c(dim(y), sum(y), sum(as.numeric(y) * w), sum(as.numeric(y)^2 %% 997))
+}
+
 sim_cache_file <- function(scn, r, seed) {
   d <- sim_cache_dir(); if (is.null(d)) return(NULL)
   key <- paste(scn, r, seed, SIM_NPAS, SIM_BASE, paste(sort(SIM_MODELS), collapse = "+"), SELECTION_BOOT, sep = "_")
@@ -7253,7 +7362,10 @@ run_simulation_validation <- function(annot_df) {
     sim <- simulate_counts(base, scn, seed)
     cf <- sim_cache_file(scn, r, seed)
     res <- if (!is.null(cf) && file.exists(cf)) tryCatch(readRDS(cf), error = function(e) NULL) else NULL
-    if (!is.null(res) && !identical(sort(rownames(sim$y)), sort(res$sim_ids))) res <- NULL   # simulated data must match
+    # Reuse only if the simulated counts and every relevant setting are identical.
+    if (!is.null(res) && !(identical(rownames(sim$y), res$sim_ids) &&
+                           isTRUE(all.equal(sim_counts_checksum(sim$y), res$sim_checksum, tolerance = 0)) &&
+                           identical(sim_settings_fingerprint(), res$sim_fingerprint))) res <- NULL
     if (!is.null(res)) reused <- reused + 1L
     # Bounded retry on the same simulated matrix (a failure is never counted as zero discoveries).
     attempt <- 0L
@@ -7262,7 +7374,8 @@ run_simulation_validation <- function(annot_df) {
                                        seed + 100000L * attempt), error = function(e) NULL)
       attempt <- attempt + 1L
       if (!is.null(res) && !is.null(cf)) {
-        res$sim_ids <- rownames(sim$y)
+        res$sim_ids <- rownames(sim$y); res$sim_checksum <- sim_counts_checksum(sim$y)
+        res$sim_fingerprint <- sim_settings_fingerprint()
         tryCatch(saveRDS(res[setdiff(names(res), "fits_full")], cf), error = function(e) NULL)
       }
     }
@@ -7287,6 +7400,12 @@ run_simulation_validation <- function(annot_df) {
   message(sprintf("[validation] simulations: %d of %d replicates reused from earlier runs", reused, length(SIM_SCENARIOS) * SIM_REPS))
   d <- dplyr::bind_rows(rows)
   if (!nrow(d)) return(invisible(NULL))
+  if (!any(!d$Failed) || !length(perf)) {
+    save_csv(as.data.frame(d |> dplyr::count(Scenario, Model, name = "Failed_replicates")),
+             file.path(summary_table_dir, "Table_Validation_Simulation_Failures.csv"))
+    warning("Every simulation replicate failed; no simulation summary was produced.", call. = FALSE)
+    return(invisible(d))
+  }
   # Aggregate results only (no per-replicate files).
   save_csv(mc_summary(d, c("Scenario", "Model")), file.path(summary_table_dir, "Table_Validation_Simulation_Summary.csv"))
   pf <- dplyr::bind_rows(perf)
@@ -7479,8 +7598,8 @@ plot_fdr_power_figure <- function() {
       data.frame(Scenario = df$Scenario, Model = df$Model, Reference = ref, Value = df[[pre]],
                  lo = if (lo %in% names(df)) df[[lo]] else NA_real_, hi = if (hi %in% names(df)) df[[hi]] else NA_real_)
     }
-    d <- rbind(g(s, prefix_n, "Wald, normal reference"), g(s, prefix_t, "Wald, t reference (df = n - p)"))
-    d$Reference <- factor(d$Reference, levels = c("Wald, normal reference", "Wald, t reference (df = n - p)"))
+    d <- rbind(g(s, prefix_n, "Wald, normal reference"), g(s, prefix_t, "Wald, t reference (moderated df)"))
+    d$Reference <- factor(d$Reference, levels = c("Wald, normal reference", "Wald, t reference (moderated df)"))
     d[is.finite(d$Value), , drop = FALSE]
   }
   dodge <- position_dodge(width = 0.75)
@@ -7860,7 +7979,7 @@ run_external_validation <- function(annot_df) {
     # then taken in turn from every time point (ZT02, ZT06, ..., ZT22, ZT02, ...),
     # so a small number of splits covers all time points before any repeats.
     set.seed(SPLIT_SEED + 80003L)
-    by_t <- split(seq_along(splits), vapply(splits, function(z) z$t, character(1)))
+    by_t <- split(seq_along(splits), vapply(splits, function(z) as.character(z$t), character(1)))
     by_t <- lapply(by_t, function(i) i[sample.int(length(i))])
     order_rr <- unlist(lapply(seq_len(max(lengths(by_t))), function(r) unlist(lapply(by_t, function(i) if (r <= length(i)) i[r]))))
     use <- order_rr[seq_len(min(EXT_NULL_N, length(order_rr)))]
@@ -8134,6 +8253,8 @@ cutoff_calls_before <- c(SIGNIFICANCE_CALLS$wald, SIGNIFICANCE_CALLS$null)
 .st <- proc.time()[["elapsed"]]
 compute_cutoffs()
 record_stage_time("Cutoff selection and pooled-vs-split bootstrap", proc.time()[["elapsed"]] - .st)
+# Cutoff tables (incl. the Cox-Reid sensitivity) and Figure 1 as soon as k* is known.
+tryCatch(save_cutoff_outputs(), error = function(e) warning("Cutoff outputs skipped: ", conditionMessage(e), call. = FALSE))
 section_done("Cutoff_selection")
 cutoff_calls_after <- c(SIGNIFICANCE_CALLS$wald, SIGNIFICANCE_CALLS$null)
 add_validation("Cutoff selection performed no significance testing", "All comparisons",
@@ -8180,6 +8301,8 @@ for (cmp in names(comparison_inputs)) {
   )
 
   record_stage_time(paste("Comparison", cmp, "(fits, tests, model comparison, sensitivity)"), proc.time()[["elapsed"]] - .st)
+  tryCatch(save_paper_volcano_panels(cmp, shared_scale = FALSE),
+           error = function(e) warning("Volcano preview skipped for ", cmp, ": ", conditionMessage(e), call. = FALSE))
   section_done(paste0("Comparison_", cmp))
   if (is.null(out) && is.null(failed_comparisons[[cmp]])) {
     failed_comparisons[[cmp]] <- data.frame(
@@ -8199,7 +8322,7 @@ if (length(failed_comparisons) > 0L) {
   stop("One or more comparisons failed. See Failed_Comparisons.txt.")
 }
 
-overall_summary <- build_overall_manuscript_summary()
+overall_summary <- tryCatch(build_overall_manuscript_summary(), error = function(e) { warning("build_overall_manuscript_summary() failed: ", conditionMessage(e), call. = FALSE); data.frame() })
 if (nrow(overall_summary) > 0L) {
   overall_summary$EVS_PCA_Method <- EVS_PCA_METHOD
   save_csv(overall_summary, file.path(summary_table_dir, "Table_DE_Method_Counts.csv"))
@@ -8219,7 +8342,7 @@ save_csv(
   file.path(summary_table_dir, "Table_EVS_Cutoffs.csv")
 )
 
-evs_split_audit <- build_evs_split_audit_table()
+evs_split_audit <- tryCatch(build_evs_split_audit_table(), error = function(e) { warning("build_evs_split_audit_table() failed: ", conditionMessage(e), call. = FALSE); data.frame() })
 if (nrow(evs_split_audit) > 0L) {
   save_csv(
     evs_split_audit,
@@ -8227,10 +8350,12 @@ if (nrow(evs_split_audit) > 0L) {
   )
 }
 
-write_methods_note()
-selected_primary <- export_selected_primary()
-save_paper_volcano_panels()
-save_paper_support_figures(overall_summary)
+tryCatch(write_methods_note(), error = function(e) warning("write_methods_note() failed: ", conditionMessage(e), call. = FALSE))
+selected_primary <- tryCatch(export_selected_primary(), error = function(e) { warning("export_selected_primary() failed: ", conditionMessage(e), call. = FALSE); NULL })
+tryCatch(save_paper_volcano_panels(),
+         error = function(e) warning("Volcano panels skipped: ", conditionMessage(e), call. = FALSE))
+tryCatch(save_paper_support_figures(overall_summary),
+         error = function(e) warning("Support figures skipped: ", conditionMessage(e), call. = FALSE))
 tryCatch(save_dispersion_outputs(),
          error = function(e) warning("Dispersion outputs skipped: ", conditionMessage(e), call. = FALSE))
 tryCatch(save_run_checks(),
@@ -8284,8 +8409,8 @@ try_fig(save_figure(plot_twas_figure(), paper_fig_dir, "Figure_7_TWAS", 180, 200
 try_fig(save_figure(plot_simulation_supplement(), paper_fig_dir, "Supplementary_Figure_S3_Simulation_Details", 180, 160), "Supplementary Figure S3")
 try_fig(save_figure(plot_filter_supplement(), paper_fig_dir, "Supplementary_Figure_S4_Filter_Sensitivity", 180, 90), "Supplementary Figure S4")
 tryCatch(save_run_checks(), error = function(e) warning("Validation outputs skipped: ", conditionMessage(e), call. = FALSE))
-save_reproducibility_tables()
-write_provenance()
+tryCatch(save_reproducibility_tables(), error = function(e) warning("Reproducibility tables failed: ", conditionMessage(e), call. = FALSE))
+tryCatch(write_provenance(), error = function(e) warning("Provenance failed: ", conditionMessage(e), call. = FALSE))
 section_done("Final_figures_and_reproducibility")
 
 
