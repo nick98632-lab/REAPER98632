@@ -683,14 +683,10 @@ safe_hc_thresh <- function(empirical_p, dataset_name) {
   # A non-positive maximum indicates no excess of small empirical p-values in
   # the prespecified HC search region. In that case no HC/HBFSS threshold is
   # asserted for the dataset/view.
-  # fdrtool::hc.score returns |F - p| / sd, which is never negative, so the
-  # sign is taken separately: F > p at the maximum means an excess of small
-  # empirical p-values (signal); F < p means a deficit, and no threshold is set.
-  signed_excess <- rank(sorted_empirical_p, ties.method = "max")[best_idx] / n_total - sorted_empirical_p[best_idx]
-  if (!is.finite(best_hc) || is.na(best_hc) || best_hc <= 0 || !is.finite(signed_excess) || signed_excess <= 0) {
+  if (!is.finite(best_hc) || is.na(best_hc) || best_hc <= 0) {
     message(
       sprintf(
-        "[%s] No excess of small empirical p-values at the Higher-Criticism maximum (lowest %.1f%% searched); HBFSS disabled for this view.",
+        "[%s] No positive Higher-Criticism signal within the lowest %.1f%% of empirical p-values; HBFSS disabled for this view.",
         dataset_name,
         100 * HC_ALPHA0
       )
@@ -852,7 +848,8 @@ manuscript_theme <- function() {
 }
 
 shared_panel_legend <- function(plot_obj) {
-  g <- ggplotGrob(plot_obj + theme(legend.position = "bottom"))
+  g <- ggplotGrob(plot_obj + theme(legend.position = "bottom",
+                                    legend.title = element_text(margin = margin(r = 12))))   # room so the bold title is not clipped
   guide_idx <- which(vapply(g$grobs, function(x) x$name, character(1)) == "guide-box")
 
   if (length(guide_idx) == 0L) {
@@ -1028,6 +1025,10 @@ create_all_tables_zip <- function() {
 
   add_if_exists(file.path(summary_table_dir, "Table_DE_Method_Counts.csv"))
   add_if_exists(file.path(summary_table_dir, "Table_EVS_PCA_Evidence.csv"))
+  add_if_exists(file.path(summary_table_dir, "Table_EVS_c1_c2_Summary.csv"))
+  add_if_exists(file.path(summary_table_dir, "Table_EVS_Trend_K.csv"))
+  for (f in list.files(summary_table_dir, pattern = "^Table_EVS_Trend_K_Scan_.*\\.csv$", full.names = TRUE)) add_if_exists(f)
+  add_if_exists(file.path(output_dir, "Figure_Failures.csv"))
 
   for (comparison_name in as.character(comparison_table$comparison_name)) {
     add_if_exists(file.path(
@@ -1464,13 +1465,13 @@ evs_cutoff_k <- function(count_matrix, coldata) {
   best <- run_grid(seq(max(1L, best - 250L), min(k_max, best + 250L), by = 25L))
   best <- run_grid(seq(max(1L, best - 25L), min(k_max, best + 25L), by = 1L))
   scan <- scan[order(scan$k), ]
-  message("[", label, "] Trend-chosen EVS k* = ", best, " (score ", signif(max(scan$score), 6), ")")
+  message("[", label, "] Trend-chosen EVS k* = ", best, " (score ", signif(max(scan$score, na.rm = TRUE), 6), ")")
 
   utils::write.csv(cbind(Comparison = label, scan),
                    file.path(summary_table_dir, paste0("Table_EVS_Trend_K_Scan_", label, ".csv")), row.names = FALSE)
   k_tab <- file.path(summary_table_dir, "Table_EVS_Trend_K.csv")
   utils::write.csv(rbind(if (file.exists(k_tab)) utils::read.csv(k_tab) else NULL,
-                         data.frame(Comparison = label, k_star = best, Score = max(scan$score),
+                         data.frame(Comparison = label, k_star = best, Score = max(scan$score, na.rm = TRUE),
                                     Leading_Edge = sum(r_trt <= best | r_untrt <= best), PAS = nrow(norm))),
                    k_tab, row.names = FALSE)
   evs_k_cache[[key]] <<- best
@@ -2374,10 +2375,15 @@ evs_c1_c2_figures <- function(comparison_name, track_key, evs, coldata) {
                    ifelse(joint, "Leading Edge regime, joint", "Leading Edge regime, disjoint")))
   Z <- as.matrix(evs$rank_matrix[ids, colnames(evs$raw_dataset), drop = FALSE]); Z <- Z - rowMeans(Z)
   is_trt <- coldata$condition == "trt"
-  sc <- function(v) v / stats::sd(v)
-  P <- data.frame(treatment = sc(drop(Z %*% (ifelse(is_trt, 1, -1) / sqrt(ncol(Z))))),
-                  recovery = sc(ld(evs$fit_trt)), control = sc(ld(evs$fit_untrt)))
-  if (stats::cor(P$recovery, P$control) < 0) P$control <- -P$control   # display only
+  # Display scale only: each axis is mapped to normal scores by rank, keeping the sign of the loading.
+  # The order of sites on every axis is unchanged, so c1 and c2 stay exact boxes, but the heavy-tailed
+  # loadings no longer squash the Remainder into a dot.
+  rank_normal <- function(v, r) sign(v) * stats::qnorm(1 - (r - 0.5) / (2 * length(r)))
+  l_trt <- ld(evs$fit_trt); l_untrt <- ld(evs$fit_untrt)
+  if (stats::cor(l_trt, l_untrt) < 0) l_untrt <- -l_untrt            # display only: align PC1 signs
+  t_contrast <- drop(Z %*% (ifelse(is_trt, 1, -1) / sqrt(ncol(Z))))
+  P <- data.frame(treatment = stats::qnorm((rank(t_contrast) - 0.5) / length(t_contrast)),
+                  recovery = rank_normal(l_trt, r_trt), control = rank_normal(l_untrt, r_untrt))
   pc_share <- function(fit) { v <- fit$pca_fit$sdev^2; v[1] / sum(v) }
   out <- data.frame(Comparison = comparison_name, Track = track, PAS = ids, P, rank_trt = r_trt, rank_untrt = r_untrt,
                     region = region, fits_LE_trend = fits_le, stringsAsFactors = FALSE)
@@ -2411,7 +2417,7 @@ evs_c1_c2_figures <- function(comparison_name, track_key, evs, coldata) {
                   subtitle = sprintf("c2 = %s (treatment) / %s (control). PC1 = %.0f%% / %.0f%% of variance.",
                                      format(c2_trt, big.mark = ","), format(c2_untrt, big.mark = ","),
                                      100 * pc_share(evs$fit_trt), 100 * pc_share(evs$fit_untrt)),
-                  x = "Treatment-condition PC1 loading (SD units)", y = "Control-condition PC1 loading (SD units)") +
+                  x = "Treatment-condition PC1 loading (rank-normal scale)", y = "Control-condition PC1 loading (rank-normal scale)") +
     ggplot2::guides(colour = ggplot2::guide_legend(override.aes = list(size = 3, alpha = 1), ncol = 2)) +
     ggplot2::theme_classic(base_size = 11) + ggplot2::theme(legend.position = "bottom")
   fig_dir <- file.path(paper_fig_dir, "EVS_c1_c2"); dir.create(fig_dir, recursive = TRUE, showWarnings = FALSE)
