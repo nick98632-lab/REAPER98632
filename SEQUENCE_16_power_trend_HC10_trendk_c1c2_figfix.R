@@ -2333,6 +2333,13 @@ c1c2_three_segments <- function(f, n_grid = 400L, min_len = 50L) {
   as.integer(best[2])
 }
 
+c1c2_ensure_pkgs <- function(pkgs) {
+  # Installs missing CRAN packages once (same approach as babelgene below); returns TRUE if all load.
+  miss <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]
+  if (length(miss)) suppressWarnings(try(utils::install.packages(miss, repos = "https://cloud.r-project.org", quiet = TRUE), silent = TRUE))
+  all(vapply(pkgs, requireNamespace, logical(1), quietly = TRUE))
+}
+
 c1c2_envelope <- function(M, nb = 40L) {
   L <- apply(abs(M), 2, stats::quantile, 0.999) * 1.1
   br <- lapply(L, function(l) seq(-l, l, length.out = nb + 1))
@@ -2424,29 +2431,82 @@ evs_c1_c2_figures <- function(comparison_name, track_key, evs, coldata) {
   ggplot2::ggsave(file.path(fig_dir, paste0("Figure_EVS_c1_c2_", comparison_name, "_", track, ".png")), p2,
                   width = 7.5, height = 8.2, dpi = 300, bg = "white")
 
-  if (all(vapply(c("rgl", "misc3d", "htmlwidgets"), requireNamespace, logical(1), quietly = TRUE))) {
-    options(rgl.useNULL = TRUE)
+  # ---- 3D: c1 (blue, solid) inside c2 (orange, translucent), with the sites outside c1 ----
+  if (c1c2_ensure_pkgs(c("misc3d", "plot3D"))) {
     M <- as.matrix(P[, c("treatment", "recovery", "control")])
     env <- function(m) if (sum(m) >= 50L) c1c2_envelope(M[m, , drop = FALSE]) else NULL   # too few PASs: no surface
     t1 <- env(rem); t2 <- env(in2)
-    if (!is.null(t2) && nrow(t2)) {
-      keep <- colMeans(matrix(t2[, 1], nrow = 3)) < 0                      # cut away the front half of c2
-      t2 <- t2[as.vector(rbind(3 * which(keep) - 2, 3 * which(keep) - 1, 3 * which(keep))), , drop = FALSE]
+
+    # Static PNG (goes into the figure ZIP)
+    tryCatch({
+      shade <- function(tri) {                       # simple two-sided Lambert shading per triangle
+        a <- tri[c(TRUE, FALSE, FALSE), , drop = FALSE]; b <- tri[c(FALSE, TRUE, FALSE), , drop = FALSE]
+        cc <- tri[c(FALSE, FALSE, TRUE), , drop = FALSE]
+        u <- b - a; v <- cc - a
+        nrm <- cbind(u[, 2] * v[, 3] - u[, 3] * v[, 2], u[, 3] * v[, 1] - u[, 1] * v[, 3], u[, 1] * v[, 2] - u[, 2] * v[, 1])
+        nrm <- nrm / pmax(sqrt(rowSums(nrm^2)), 1e-12)
+        abs(drop(nrm %*% (c(1, -1, 1.5) / sqrt(4.25))))
+      }
+      lims <- lapply(1:3, function(j) c(-1, 1) * stats::quantile(abs(M[, j]), 0.998))
+      png(file.path(fig_dir, paste0("Figure_EVS_c1_c2_3D_", comparison_name, "_", track, ".png")),
+          width = 2600, height = 2400, res = 300, bg = "white")
+      first <- TRUE
+      box_args <- list(xlim = lims[[1]], ylim = lims[[2]], zlim = lims[[3]], theta = 35, phi = 18,
+                       bty = "g", ticktype = "detailed", cex.axis = 0.6,
+                       xlab = "Treatment difference", ylab = "Treatment PC1 loading", zlab = "Control PC1 loading")
+      draw <- function(fun, args) {                  # the first layer sets up the box; later layers are added
+        args <- c(args, list(colkey = FALSE, plot = FALSE, add = !first))
+        if (first) args <- c(args, box_args)
+        do.call(fun, args); first <<- FALSE
+      }
+      tri_layer <- function(tri, dark, light, alpha) {
+        if (is.null(tri) || !nrow(tri)) return(invisible())
+        draw(plot3D::triangle3D, list(tri = tri, colvar = shade(tri), border = NA,
+             col = grDevices::adjustcolor(grDevices::colorRampPalette(c(dark, light))(40), alpha)))
+      }
+      tri_layer(t1, "#173D73", "#6FA8F0", 0.95)
+      tri_layer(t2, "#9A5B05", "#F8C471", 0.28)
+      inside_box <- abs(M[, 1]) <= max(lims[[1]]) & abs(M[, 2]) <= max(lims[[2]]) & abs(M[, 3]) <= max(lims[[3]])
+      for (nm in names(COL)[-1]) {
+        m <- region == nm & inside_box
+        if (any(m)) draw(plot3D::points3D, list(x = M[m, 1], y = M[m, 2], z = M[m, 3], pch = 16, cex = 0.18,
+                                                 col = grDevices::adjustcolor(COL[[nm]], 0.55)))
+      }
+      plot3D::plotdev()
+      graphics::title(sprintf("%s %s: c1 (blue) inside c2 (orange), k = %s", comparison_name, track, format(k, big.mark = ",")),
+                      cex.main = 0.9)
+      graphics::legend("bottom", horiz = TRUE, bty = "n", cex = 0.6, pch = c(15, 15, 16, 16, 16),
+                       col = c("#2E6BBF", "#F39C12", COL[-1]), inset = -0.02, xpd = TRUE,
+                       legend = c("c1 (Remainder)", "c2", names(COL)[-1]))
+      grDevices::dev.off()
+    }, error = function(e) {
+      if (grDevices::dev.cur() > 1) grDevices::dev.off()
+      record_figure_failure(paste0("c1/c2 3D PNG ", comparison_name, " ", track), e)
+    })
+
+    # Interactive HTML (optional; not in the ZIP)
+    if (all(vapply(c("rgl", "htmlwidgets"), requireNamespace, logical(1), quietly = TRUE))) {
+      options(rgl.useNULL = TRUE)
+      if (!is.null(t2) && nrow(t2)) {
+        keep <- colMeans(matrix(t2[, 1], nrow = 3)) < 0                    # cut away the front half of c2
+        t2 <- t2[as.vector(rbind(3 * which(keep) - 2, 3 * which(keep) - 1, 3 * which(keep))), , drop = FALSE]
+      }
+      rgl::open3d()
+      if (!is.null(t1) && nrow(t1)) rgl::triangles3d(t1, color = "#2E6BBF", alpha = 0.8)
+      if (!is.null(t2) && nrow(t2)) rgl::triangles3d(t2, color = "#F39C12", alpha = 0.5)
+      for (nm in names(COL)[-1]) {
+        m <- region == nm & (nm != "Divergence" | M[, 1] >= 0)
+        if (any(m)) rgl::points3d(M[m, , drop = FALSE], color = COL[[nm]], size = 2)
+      }
+      rgl::axes3d(); rgl::title3d(xlab = "Treatment difference", ylab = "Treatment PC1 loading", zlab = "Control PC1 loading")
+      d3 <- file.path(output_dir, "EVS_c1_c2_3D"); dir.create(d3, recursive = TRUE, showWarnings = FALSE)
+      htmlwidgets::saveWidget(rgl::rglwidget(width = 900, height = 800),
+                              file.path(normalizePath(d3), paste0("EVS_c1_c2_3D_", comparison_name, "_", track, ".html")),
+                              selfcontained = FALSE)
+      rgl::close3d()
     }
-    rgl::open3d()
-    if (!is.null(t1) && nrow(t1)) rgl::triangles3d(t1, color = "#2E6BBF", alpha = 0.8)
-    if (!is.null(t2) && nrow(t2)) rgl::triangles3d(t2, color = "#F39C12", alpha = 0.5)
-    for (nm in names(COL)[-1]) {
-      m <- region == nm & (nm != "Divergence" | M[, 1] >= 0)
-      if (any(m)) rgl::points3d(M[m, , drop = FALSE], color = COL[[nm]], size = 2)
-    }
-    rgl::axes3d(); rgl::title3d(xlab = "Treatment difference", ylab = "Treatment PC1 loading", zlab = "Control PC1 loading")
-    d3 <- file.path(output_dir, "EVS_c1_c2_3D"); dir.create(d3, recursive = TRUE, showWarnings = FALSE)
-    htmlwidgets::saveWidget(rgl::rglwidget(width = 900, height = 800),
-                            file.path(normalizePath(d3), paste0("EVS_c1_c2_3D_", comparison_name, "_", track, ".html")),
-                            selfcontained = FALSE)
-    rgl::close3d()
-  } else message("[", comparison_name, " ", track, "] c1/c2 3D view skipped (install rgl, misc3d, htmlwidgets).")
+  } else record_figure_failure(paste0("c1/c2 3D ", comparison_name, " ", track),
+                               simpleError("packages misc3d and plot3D are not available"))
   message("[", comparison_name, " ", track, "] c1/c2: k = ", k, ", c2 = ", c2_trt, " / ", c2_untrt,
           ", Remainder ", sum(region == "Remainder"), ", Divergence ", sum(region == "Divergence"),
           ", LE regime ", sum(grepl("^Leading Edge", region)))
@@ -3518,6 +3578,9 @@ save_discovery_count_panel <- function(summary_df) {
   if (!nrow(long_df)) return(invisible(FALSE))
 
   long_df$Method <- factor(long_df$Method, levels = significance_method_levels)
+  view_order <- c("Original (No EVS)", "NormEVS Lead", "NormEVS Rem", "RawEVS Lead", "RawEVS Rem")
+  long_df$Analysis <- factor(long_df$Analysis, levels = c(intersect(view_order, unique(long_df$Analysis)),
+                                                          setdiff(unique(long_df$Analysis), view_order)))
 
   p <- ggplot(
     long_df,
