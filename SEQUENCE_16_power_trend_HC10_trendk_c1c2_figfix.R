@@ -248,8 +248,33 @@ dataset_short <- c(
 
 track_short <- c(
   normalized_evs = "NormEVS",
-  raw_evs = "RawEVS"
+  raw_evs = "RawEVS",
+  vst_evs = "VSTEVS",
+  cpm_evs = "CPMEVS",
+  pearson_evs = "PearsonEVS"
 )
+track_abbr <- c(normalized_evs = "N", raw_evs = "R", vst_evs = "V", cpm_evs = "C", pearson_evs = "P")
+EVS_TRACKS_ALL <- names(track_short)
+
+# EVS tracks to run (SEQUENCE_EVS_TRACKS, comma-separated; default all five). Each track only
+# changes the matrix used for the within-condition PCA ranking; DESeq2 always gets raw counts.
+#   normalized_evs  DESeq2 median-of-ratios normalized counts
+#   raw_evs         raw counts
+#   vst_evs         DESeq2 variance-stabilizing transformation (blind)
+#   cpm_evs         counts per million (library-size scaling only)
+#   pearson_evs     analytic negative-binomial Pearson residuals (theta = 100, no clipping)
+EVS_TRACKS <- trimws(strsplit(Sys.getenv("SEQUENCE_EVS_TRACKS", unset = paste(EVS_TRACKS_ALL, collapse = ",")), ",")[[1]])
+if (!length(EVS_TRACKS) || !all(EVS_TRACKS %in% EVS_TRACKS_ALL)) {
+  stop("SEQUENCE_EVS_TRACKS must list tracks from: ", paste(EVS_TRACKS_ALL, collapse = ", "))
+}
+EVS_TRACKS <- unique(c("normalized_evs", EVS_TRACKS))   # NormEVS always runs first; it also carries the Original
+
+analysis_view_levels <- c("Original (No EVS)",
+                          as.vector(t(outer(unname(track_short[EVS_TRACKS]), c("Lead", "Rem"), paste))))
+view_short <- stats::setNames(c("Orig", as.vector(t(outer(unname(track_abbr[EVS_TRACKS]), c("Lead", "Rem"), paste, sep = "-")))),
+                              analysis_view_levels)
+panel_ncol <- function(n) min(n, 6L)
+panel_nrow <- function(n) ceiling(n / panel_ncol(n))
 
 dataset_key_order <- c(
   "raw_dataset",
@@ -1029,6 +1054,7 @@ create_all_tables_zip <- function() {
   add_if_exists(file.path(summary_table_dir, "Table_EVS_Trend_K.csv"))
   for (f in list.files(summary_table_dir, pattern = "^Table_EVS_Trend_K_Scan_.*\\.csv$", full.names = TRUE)) add_if_exists(f)
   add_if_exists(file.path(output_dir, "Figure_Failures.csv"))
+  for (f in list.files(file.path(output_dir, "Full_Results"), pattern = "\\.csv\\.gz$", full.names = TRUE)) add_if_exists(f)
 
   for (comparison_name in as.character(comparison_table$comparison_name)) {
     add_if_exists(file.path(
@@ -1301,7 +1327,36 @@ coerce_raw_count_matrix_for_deseq2 <- function(count_mat, context = "count matri
 }
 
 make_rank_matrix_for_track <- function(count_matrix, coldata, track_key) {
-  track_key <- match.arg(track_key, c("normalized_evs", "raw_evs"))
+  track_key <- match.arg(track_key, EVS_TRACKS_ALL)
+
+  if (track_key == "cpm_evs") {
+    x <- as.matrix(count_matrix); storage.mode(x) <- "numeric"
+    return(list(rank_matrix = as.data.frame(sweep(x, 2, pmax(colSums(x), 1), "/") * 1e6),
+                preprocessing_label = "Counts per million (library-size scaling) prior to EVS"))
+  }
+
+  if (track_key == "pearson_evs") {
+    # Analytic NB Pearson residuals (Lause et al. 2021): mu_ij = n_i * n_j / n, theta = 100.
+    # Not clipped: with 10 samples the usual sqrt(N) clip would truncate real signal.
+    x <- as.matrix(count_matrix); storage.mode(x) <- "numeric"
+    mu <- outer(rowSums(x), colSums(x)) / sum(x)
+    r <- (x - mu) / sqrt(mu + mu^2 / 100)
+    r[!is.finite(r)] <- 0
+    dimnames(r) <- dimnames(x)
+    return(list(rank_matrix = as.data.frame(r),
+                preprocessing_label = "Analytic negative-binomial Pearson residuals (theta = 100) prior to EVS"))
+  }
+
+  if (track_key == "vst_evs") {
+    dds_v <- DESeq2::DESeqDataSetFromMatrix(
+      countData = coerce_raw_count_matrix_for_deseq2(count_matrix, context = "VSTEVS pre-split full comparison matrix"),
+      colData = coldata, design = make_design_formula(coldata))
+    v <- tryCatch(DESeq2::vst(dds_v, blind = TRUE),
+                  error = function(e) DESeq2::varianceStabilizingTransformation(dds_v, blind = TRUE))
+    vm <- SummarizedExperiment::assay(v)
+    return(list(rank_matrix = as.data.frame(vm),
+                preprocessing_label = "DESeq2 variance-stabilizing transformation (blind) prior to EVS"))
+  }
 
   if (track_key == "raw_evs") {
     return(
@@ -1415,11 +1470,13 @@ power_trend_deviance <- function(bm, ge) {
   if (is.finite(d)) d else NA_real_
 }
 
-evs_cutoff_k <- function(count_matrix, coldata) {
+evs_cutoff_k <- function(count_matrix, coldata, track_key = "normalized_evs") {
   if (!identical(EVS_K_METHOD, "trend")) return(top_n_target)
-  key <- paste(colnames(count_matrix), collapse = "|")
+  key <- paste(track_key, paste(colnames(count_matrix), collapse = "|"))
   if (!is.null(evs_k_cache[[key]])) return(evs_k_cache[[key]])
-  label <- paste(unique(sub("_[0-9]+$", "", colnames(count_matrix))), collapse = "_vs_")
+  cmp_label <- paste(unique(sub("_[0-9]+$", "", colnames(count_matrix))), collapse = "_vs_")
+  track_lab <- unname(track_short[track_key])
+  label <- paste0(cmp_label, "_", track_lab)        # each track chooses its own k from its own ranking
   message("[", label, "] Choosing EVS k by the dispersion trend...")
 
   dds <- DESeq2::DESeqDataSetFromMatrix(
@@ -1432,9 +1489,14 @@ evs_cutoff_k <- function(count_matrix, coldata) {
   dds <- DESeq2::estimateDispersionsGeneEst(dds)
   bm <- S4Vectors::mcols(dds)$baseMean
   ge <- S4Vectors::mcols(dds)$dispGeneEst
-  norm <- DESeq2::counts(dds, normalized = TRUE)
+  norm <- if (identical(track_key, "normalized_evs")) {
+    DESeq2::counts(dds, normalized = TRUE)
+  } else {                                           # this track's own ranking matrix, on the same PASs
+    rm <- as.matrix(make_rank_matrix_for_track(count_matrix, coldata, track_key)$rank_matrix)
+    rm[rownames(dds), colnames(dds), drop = FALSE]
+  }
 
-  # NormEVS ranking: |PC1 loading| within each condition, as in compute_pc1_loading_table().
+  # The track's ranking: |PC1 loading| within each condition, as in compute_pc1_loading_table().
   cond_rank <- function(ids) {
     pc <- stats::prcomp(t(norm[, ids, drop = FALSE]), center = TRUE, scale. = FALSE, rank. = 2)
     r <- integer(nrow(norm)); r[order(abs(pc$rotation[, 1]), decreasing = TRUE)] <- seq_len(nrow(norm)); r
@@ -1471,7 +1533,7 @@ evs_cutoff_k <- function(count_matrix, coldata) {
                    file.path(summary_table_dir, paste0("Table_EVS_Trend_K_Scan_", label, ".csv")), row.names = FALSE)
   k_tab <- file.path(summary_table_dir, "Table_EVS_Trend_K.csv")
   utils::write.csv(rbind(if (file.exists(k_tab)) utils::read.csv(k_tab) else NULL,
-                         data.frame(Comparison = label, k_star = best, Score = max(scan$score, na.rm = TRUE),
+                         data.frame(Comparison = cmp_label, Track = track_lab, k_star = best, Score = max(scan$score, na.rm = TRUE),
                                     Leading_Edge = sum(r_trt <= best | r_untrt <= best), PAS = nrow(norm))),
                    k_tab, row.names = FALSE)
   evs_k_cache[[key]] <<- best
@@ -1479,8 +1541,8 @@ evs_cutoff_k <- function(count_matrix, coldata) {
 }
 
 build_eigenvector_split <- function(count_matrix, coldata, track_key) {
-  evs_k <- evs_cutoff_k(count_matrix, coldata)
-  track_key <- match.arg(track_key, c("normalized_evs", "raw_evs"))
+  track_key <- match.arg(track_key, EVS_TRACKS_ALL)
+  evs_k <- evs_cutoff_k(count_matrix, coldata, track_key)   # trend mode: each track's own k from its own ranking
 
   # The EVS matrix is used only to choose feature IDs. The normalized track
   # follows the supplied workflow: median-of-ratios normalization of the full
@@ -1993,6 +2055,15 @@ run_core_analysis <- function(count_mat, coldata, dataset_name, annot_df) {
     drop = FALSE
   ]
 
+  # Full per-PAS results for this view (every PAS tested, not only significant ones), so any
+  # threshold can be compared exactly afterwards. Output only; no call depends on it.
+  full_cols <- intersect(c("dataset_name", "feature_id", "gene_symbol", "baseMean", "log2FoldChange", "lfc_shrunk",
+                           "pvalue", "padj", "resGA_padj", "resLA_padj", "empirical_p", "HBFSS",
+                           "standard_flag", "strong_cnh_flag", "weak_significant_flag", "hbfss_flag"), names(final_df))
+  full_dir <- file.path(output_dir, "Full_Results"); dir.create(full_dir, recursive = TRUE, showWarnings = FALSE)
+  full_con <- gzfile(file.path(full_dir, paste0("Table_All_PAS_", dataset_name, ".csv.gz")), "w")
+  utils::write.csv(final_df[, full_cols, drop = FALSE], full_con, row.names = FALSE); close(full_con)
+
   list(
     dds = dds,
     results = final_df,
@@ -2407,8 +2478,8 @@ evs_c1_c2_figures <- function(comparison_name, track_key, evs, coldata) {
            "Leading Edge regime, disjoint" = "#B03A2E", "Leading Edge regime, joint" = "#5B2C83")
   box <- function(m) {
     if (!any(m)) return(data.frame(x = numeric(0), y = numeric(0)))   # empty region: draw nothing
-    x <- max(abs(P$recovery[m])); y <- max(abs(P$control[m]))
-    data.frame(x = c(-x, x, x, -x, -x), y = c(-y, -y, y, y, -y))
+    x <- range(P$recovery[m]); y <- range(P$control[m])               # tight box (raw-count loadings can be one-signed)
+    data.frame(x = x[c(1, 2, 2, 1, 1)], y = y[c(1, 1, 2, 2, 1)])
   }
   lim <- c(stats::quantile(abs(P$recovery), 0.998), stats::quantile(abs(P$control), 0.998))
   n_by <- table(factor(region, levels = names(COL)))
@@ -2431,7 +2502,7 @@ evs_c1_c2_figures <- function(comparison_name, track_key, evs, coldata) {
   ggplot2::ggsave(file.path(fig_dir, paste0("Figure_EVS_c1_c2_", comparison_name, "_", track, ".png")), p2,
                   width = 7.5, height = 8.2, dpi = 300, bg = "white")
 
-  # ---- 3D: c1 (blue, solid) inside c2 (orange, translucent), with the sites outside c1 ----
+  # ---- 3D: c1 (blue, solid) inside c2 (orange, front half cut away), with the sites outside c1 ----
   if (c1c2_ensure_pkgs(c("misc3d", "plot3D"))) {
     M <- as.matrix(P[, c("treatment", "recovery", "control")])
     env <- function(m) if (sum(m) >= 50L) c1c2_envelope(M[m, , drop = FALSE]) else NULL   # too few PASs: no surface
@@ -2464,16 +2535,21 @@ evs_c1_c2_figures <- function(comparison_name, track_key, evs, coldata) {
         draw(plot3D::triangle3D, list(tri = tri, colvar = shade(tri), border = NA,
              col = grDevices::adjustcolor(grDevices::colorRampPalette(c(dark, light))(40), alpha)))
       }
-      tri_layer(t1, "#173D73", "#6FA8F0", 0.95)
-      tri_layer(t2, "#9A5B05", "#F8C471", 0.28)
+      cut_front <- function(tri) {                    # remove the half of c2 facing the viewer (treatment difference > 0)
+        if (is.null(tri) || !nrow(tri)) return(tri)
+        keep <- colMeans(matrix(tri[, 1], nrow = 3)) < 0
+        tri[as.vector(rbind(3 * which(keep) - 2, 3 * which(keep) - 1, 3 * which(keep))), , drop = FALSE]
+      }
+      tri_layer(t1, "#1F4E99", "#8EC1FF", 1)
+      tri_layer(cut_front(t2), "#D9860F", "#FFE0A8", 0.6)
       inside_box <- abs(M[, 1]) <= max(lims[[1]]) & abs(M[, 2]) <= max(lims[[2]]) & abs(M[, 3]) <= max(lims[[3]])
       for (nm in names(COL)[-1]) {
-        m <- region == nm & inside_box
+        m <- region == nm & inside_box & (nm != "Divergence" | M[, 1] >= 0)   # Divergence shown where c2 is cut open
         if (any(m)) draw(plot3D::points3D, list(x = M[m, 1], y = M[m, 2], z = M[m, 3], pch = 16, cex = 0.18,
                                                  col = grDevices::adjustcolor(COL[[nm]], 0.55)))
       }
       plot3D::plotdev()
-      graphics::title(sprintf("%s %s: c1 (blue) inside c2 (orange), k = %s", comparison_name, track, format(k, big.mark = ",")),
+      graphics::title(sprintf("%s %s: c1 (blue) inside c2 (orange, front cut away), k = %s", comparison_name, track, format(k, big.mark = ",")),
                       cex.main = 0.9)
       graphics::legend("bottom", horiz = TRUE, bty = "n", cex = 0.6, pch = c(15, 15, 16, 16, 16),
                        col = c("#2E6BBF", "#F39C12", COL[-1]), inset = -0.02, xpd = TRUE,
@@ -2544,7 +2620,7 @@ run_one_evs_track <- function(comparison_name, track_key, count_matrix, coldata,
 
   # Original is independent of the EVS preprocessing path and is analyzed once.
   analysis_dataset_list <- dataset_list
-  if (identical(track_key, "raw_evs")) analysis_dataset_list$raw_dataset <- NULL
+  if (!identical(track_key, "normalized_evs")) analysis_dataset_list$raw_dataset <- NULL
 
   analysis_results <- list()
   for (nm in names(analysis_dataset_list)) {
@@ -2611,16 +2687,8 @@ build_support_label <- function(df) {
 
 comparison_analysis_views <- function() {
   data.frame(
-    track_key = c(
-      "normalized_evs",
-      "normalized_evs", "normalized_evs",
-      "raw_evs", "raw_evs"
-    ),
-    dataset_key = c(
-      "raw_dataset",
-      "leading_edge_dataset", "remainder_dataset",
-      "leading_edge_dataset", "remainder_dataset"
-    ),
+    track_key = c("normalized_evs", rep(EVS_TRACKS, each = 2L)),
+    dataset_key = c("raw_dataset", rep(c("leading_edge_dataset", "remainder_dataset"), times = length(EVS_TRACKS))),
     stringsAsFactors = FALSE
   )
 }
@@ -2819,8 +2887,8 @@ write_methods_note <- function() {
     "The analytical unit was the polyadenylation-site (PAS) feature defined by OrigID in the WTTS-Seq raw-count matrix. PASs were retained as separate observations throughout differential testing and gene symbols were retained as annotation. Four comparisons were analyzed: RT0 versus ZT6, RT2 versus ZT8, RT4 versus ZT10, and RT8 versus ZT14. Within each pairwise comparison, PASs with zero counts across every treatment and control sample were removed before EVS and differential-expression analysis; all remaining nonzero PASs were retained.",
     "",
     "## Eigenvector splitting",
-    sprintf("NormEVS used DESeq2 median-of-ratios normalized counts before PCA, whereas RawEVS used raw counts before PCA. Within each condition, prcomp was applied to the transposed feature-by-sample matrix with centering and without scaling. PASs were ranked by absolute PC1 loading, and the %s highest-loading PASs were selected independently from the RT and ZT condition eigenvectors.", if (identical(EVS_K_METHOD, "trend")) "k* (chosen per comparison by the dispersion-trend fit; Table_EVS_Trend_K.csv)" else format(top_n_target)),
-    "PASs present in both condition-specific top-loading sets were classified as Joint; PASs present in only one set were classified as Disjoint for that condition. Joint plus both Disjoint sets formed the Leading Edge, and all other PASs formed the Remainder. EVS defined PAS membership only. Downstream DESeq2 analyses received the corresponding raw-count subset and estimated normalization and dispersion parameters within that analysis view. The five reported views were Original (No EVS), NormEVS Lead, NormEVS Rem, RawEVS Lead, and RawEVS Rem.",
+    sprintf("Each EVS track ranked PASs from a different matrix: NormEVS used DESeq2 median-of-ratios normalized counts, RawEVS raw counts, VSTEVS the DESeq2 variance-stabilizing transformation (blind), CPMEVS counts per million, and PearsonEVS analytic negative-binomial Pearson residuals (theta = 100). In trend mode each track chose its own k from its own ranking. Within each condition, prcomp was applied to the transposed feature-by-sample matrix with centering and without scaling. PASs were ranked by absolute PC1 loading, and the %s highest-loading PASs were selected independently from the RT and ZT condition eigenvectors.", if (identical(EVS_K_METHOD, "trend")) "k* (chosen per comparison by the dispersion-trend fit; Table_EVS_Trend_K.csv)" else format(top_n_target)),
+    paste0("PASs present in both condition-specific top-loading sets were classified as Joint; PASs present in only one set were classified as Disjoint for that condition. Joint plus both Disjoint sets formed the Leading Edge, and all other PASs formed the Remainder. EVS defined PAS membership only. Downstream DESeq2 analyses received the corresponding raw-count subset and estimated normalization and dispersion parameters within that analysis view. The reported views were ", paste(analysis_view_levels, collapse = ", "), "."),
     "",
     "## DESeq2 model and log2 fold-change shrinkage",
     "Each analysis view was modeled independently with DESeq2 using a negative-binomial generalized linear model with design ~ condition and ZT/untrt as the reference. DESeq2 estimated median-of-ratios size factors, gene-wise dispersions, the mean-dispersion relationship, final dispersions, and Wald statistics for the RT/trt coefficient. Log2 fold changes were then shrunken with apeglm. The apeglm-shrunken log2 fold change was the reported effect estimate, the effect term in HBFSS, the direction indicator, and the x-coordinate for all significance figures.",
@@ -2862,7 +2930,7 @@ write_methods_note <- function() {
 run_full_comparison_pipeline <- function(comparison_name, count_matrix, coldata, annot_df) {
   dir.create(file.path(output_dir, comparison_name), recursive = TRUE, showWarnings = FALSE)
 
-  for (track_key in c("normalized_evs", "raw_evs")) {
+  for (track_key in EVS_TRACKS) {
     message("Running ", comparison_name, " ", unname(track_short[track_key]))
     ok <- run_one_evs_track(
       comparison_name = comparison_name,
@@ -2935,13 +3003,7 @@ compute_global_volcano_y_limit <- function() {
 save_paper_volcano_panels <- function() {
   dir.create(paper_fig_dir, recursive = TRUE, showWarnings = FALSE)
   views <- comparison_analysis_views()
-  short_view <- c(
-    "Original (No EVS)" = "Orig",
-    "NormEVS Lead" = "N-Lead",
-    "NormEVS Rem" = "N-Rem",
-    "RawEVS Lead" = "R-Lead",
-    "RawEVS Rem" = "R-Rem"
-  )
+  short_view <- view_short
 
   # Computed once so every comparison/view volcano in the manuscript shares
   # the same y-axis scale (see plot_final_volcano's y_limit_override).
@@ -2978,15 +3040,16 @@ save_paper_volcano_panels <- function() {
 
     panel <- assemble_one_legend_panel(
       plots,
-      panel_title = paste0(comparison_name, " | significance across five analysis views"),
-      ncol = 5
+      panel_title = paste0(comparison_name, " | significance across ", length(plots), " analysis views"),
+      ncol = panel_ncol(length(plots))
     )
 
     panel_dir <- file.path(output_dir, comparison_name, "Panels")
     dir.create(panel_dir, recursive = TRUE, showWarnings = FALSE)
-    base <- file.path(panel_dir, paste0("Figure_", comparison_name, "_Volcano_5Views"))
-    save_grob(panel, paste0(base, ".png"), width = 25.0, height = 7.6)
-    save_grob(panel, paste0(base, ".pdf"), width = 25.0, height = 7.6)
+    base <- file.path(panel_dir, paste0("Figure_", comparison_name, "_Volcano_AllViews"))
+    vw <- 5.0 * panel_ncol(length(plots)); vh <- 1.6 + 6.0 * panel_nrow(length(plots))
+    save_grob(panel, paste0(base, ".png"), width = vw, height = vh)
+    save_grob(panel, paste0(base, ".pdf"), width = vw, height = vh)
   }
 
   invisible(TRUE)
@@ -3207,7 +3270,7 @@ compute_pca_support_plot <- function(value_df, coldata, short_title,
 build_evs_pca_evidence_table <- function(comparison_name) {
   rows <- list()
 
-  for (track_key in c("normalized_evs", "raw_evs")) {
+  for (track_key in EVS_TRACKS) {
     obj <- paper_registry[[registry_key(comparison_name, track_key)]]
     if (is.null(obj) || is.null(obj$evs)) next
 
@@ -3409,7 +3472,7 @@ save_paper_pca_panels <- function() {
   for (comparison_name in as.character(comparison_table$comparison_name)) {
     plots <- list()
 
-    for (track_key in c("normalized_evs", "raw_evs")) {
+    for (track_key in EVS_TRACKS) {
       obj <- paper_registry[[registry_key(comparison_name, track_key)]]
       if (is.null(obj) || is.null(obj$evs)) next
 
@@ -3417,7 +3480,7 @@ save_paper_pca_panels <- function() {
       original_stats <- pca_variance_stats(original_mat, obj$coldata)
       if (is.null(original_stats)) next
 
-      track_abbr <- if (track_key == "normalized_evs") "Norm" else "Raw"
+      track_lab <- sub("EVS$", "", unname(track_short[track_key]))
 
       for (dataset_key in c("raw_dataset", "leading_edge_dataset", "remainder_dataset")) {
         mat <- pca_track_matrix(obj, dataset_key)
@@ -3430,7 +3493,7 @@ save_paper_pca_panels <- function() {
         plots[[length(plots) + 1L]] <- compute_pca_support_plot(
           value_df = mat,
           coldata = obj$coldata,
-          short_title = paste0(track_abbr, "-", ds_abbr),
+          short_title = paste0(track_lab, "-", ds_abbr),
           original_stats = original_stats
         )
       }
@@ -3447,9 +3510,10 @@ save_paper_pca_panels <- function() {
         ncol = 3,
         legend_source = "first_plot"
       )
-      base <- file.path(panel_dir, paste0("Figure_", comparison_name, "_PCA_EVS_2x3"))
-      save_grob(panel, paste0(base, ".png"), width = 16.5, height = 10.8)
-      save_grob(panel, paste0(base, ".pdf"), width = 16.5, height = 10.8)
+      base <- file.path(panel_dir, paste0("Figure_", comparison_name, "_PCA_EVS_AllTracks"))
+      ph <- 1.2 + 4.8 * ceiling(length(plots) / 3)
+      save_grob(panel, paste0(base, ".png"), width = 16.5, height = ph)
+      save_grob(panel, paste0(base, ".pdf"), width = 16.5, height = ph)
     }
 
     evidence_tbl <- build_evs_pca_evidence_table(comparison_name)
@@ -3493,10 +3557,10 @@ save_paper_empirical_hbfss_panels <- function() {
       output_suffix <- "Raw_AllComparisons"
       panel_height <- 5.8
     } else {
-      track_order_use <- c("normalized_evs", "raw_evs")
-      panel_title <- paste0("HBFSS calibration | ", unname(dataset_short[dataset_key]), " (Norm vs Raw)")
-      output_suffix <- paste0(unname(dataset_short[dataset_key]), "_AllComparisons_NormEVS_vs_RawEVS")
-      panel_height <- 11.0
+      track_order_use <- EVS_TRACKS
+      panel_title <- paste0("HBFSS calibration | ", unname(dataset_short[dataset_key]), " (all EVS tracks)")
+      output_suffix <- paste0(unname(dataset_short[dataset_key]), "_AllComparisons_AllTracks")
+      panel_height <- 1.0 + 5.0 * length(EVS_TRACKS)
     }
 
     for (track_key in track_order_use) {
@@ -3578,7 +3642,7 @@ save_discovery_count_panel <- function(summary_df) {
   if (!nrow(long_df)) return(invisible(FALSE))
 
   long_df$Method <- factor(long_df$Method, levels = significance_method_levels)
-  view_order <- c("Original (No EVS)", "NormEVS Lead", "NormEVS Rem", "RawEVS Lead", "RawEVS Rem")
+  view_order <- analysis_view_levels
   long_df$Analysis <- factor(long_df$Analysis, levels = c(intersect(view_order, unique(long_df$Analysis)),
                                                           setdiff(unique(long_df$Analysis), view_order)))
 
@@ -3600,7 +3664,7 @@ save_discovery_count_panel <- function(summary_df) {
       color = "black",
       show.legend = FALSE
     ) +
-    facet_wrap(~ Analysis, scales = "free_y", nrow = 1) +
+    facet_wrap(~ Analysis, scales = "free_y", ncol = panel_ncol(length(unique(long_df$Analysis)))) +
     scale_y_continuous(expand = expansion(mult = c(0.04, 0.16))) +
     scale_color_manual(
       values = significance_method_colors,
@@ -3630,8 +3694,9 @@ save_discovery_count_panel <- function(summary_df) {
       strip.text = element_text(face = "bold")
     )
 
-  save_grob(p, file.path(paper_fig_dir, "Figure_Manuscript_Discovery_Counts.png"), width = 21.0, height = 6.5)
-  save_grob(p, file.path(paper_fig_dir, "Figure_Manuscript_Discovery_Counts.pdf"), width = 21.0, height = 6.5)
+  dn <- length(unique(long_df$Analysis)); dw <- 4.2 * panel_ncol(dn); dh <- 1.5 + 5.0 * panel_nrow(dn)
+  save_grob(p, file.path(paper_fig_dir, "Figure_Manuscript_Discovery_Counts.png"), width = dw, height = dh)
+  save_grob(p, file.path(paper_fig_dir, "Figure_Manuscript_Discovery_Counts.pdf"), width = dw, height = dh)
   invisible(TRUE)
 }
 
@@ -3877,11 +3942,7 @@ build_twas_overlap_pas_table <- function(all_results, twas_rat_meta) {
         )
         paste(tags, collapse = "+")
       }, character(1)),
-      Analysis = factor(Analysis, levels = c(
-        "Original (No EVS)",
-        "NormEVS Lead", "NormEVS Rem",
-        "RawEVS Lead", "RawEVS Rem"
-      ))
+      Analysis = factor(Analysis, levels = analysis_view_levels)
     ) %>%
     dplyr::transmute(
       Comparison,
@@ -3905,11 +3966,7 @@ build_twas_overlap_pas_table <- function(all_results, twas_rat_meta) {
     ) %>%
     dplyr::arrange(
       Comparison,
-      factor(Analysis, levels = c(
-        "Original (No EVS)",
-        "NormEVS Lead", "NormEVS Rem",
-        "RawEVS Lead", "RawEVS Rem"
-      )),
+      factor(Analysis, levels = analysis_view_levels),
       Rat_Ortholog,
       WTTS_DE_PAS
     )
@@ -3963,11 +4020,7 @@ build_twas_overlap_gene_table <- function(pas_table) {
     ) %>%
     dplyr::arrange(
       Comparison,
-      factor(Analysis, levels = c(
-        "Original (No EVS)",
-        "NormEVS Lead", "NormEVS Rem",
-        "RawEVS Lead", "RawEVS Rem"
-      )),
+      factor(Analysis, levels = analysis_view_levels),
       Rat_Ortholog
     )
 }
@@ -3993,13 +4046,7 @@ build_twas_overlap_summary <- function(gene_table) {
 plot_twas_gene_support <- function(gene_table, figure_dir) {
   if (!nrow(gene_table)) return(invisible(NULL))
 
-  analysis_map <- c(
-    "Original (No EVS)"="Orig",
-    "NormEVS Lead"="N-Lead",
-    "NormEVS Rem"="N-Rem",
-    "RawEVS Lead"="R-Lead",
-    "RawEVS Rem"="R-Rem"
-  )
+  analysis_map <- view_short
   analysis_levels <- unname(analysis_map)
 
   method_rows <- list()
@@ -4148,17 +4195,11 @@ save_twas_comparison_panels <- function(summary_table) {
     sub <- summary_table[summary_table$Comparison == comparison_name, , drop = FALSE]
     if (!nrow(sub)) next
 
-    views <- c("Original (No EVS)", "NormEVS Lead", "NormEVS Rem", "RawEVS Lead", "RawEVS Rem")
+    views <- analysis_view_levels
     plots <- lapply(views, function(v) {
       one <- sub[sub$Analysis == v, , drop = FALSE]
       if (!nrow(one)) return(NULL)
-      short <- c(
-        "Original (No EVS)"="Orig",
-        "NormEVS Lead"="N-Lead",
-        "NormEVS Rem"="N-Rem",
-        "RawEVS Lead"="R-Lead",
-        "RawEVS Rem"="R-Rem"
-      )[[v]]
+      short <- view_short[[v]]
       plot_twas_view_counts(one, short)
     })
     plots <- Filter(Negate(is.null), plots)
@@ -4166,14 +4207,15 @@ save_twas_comparison_panels <- function(summary_table) {
 
     panel <- assemble_one_legend_panel(
       lapply(plots, function(p) p + theme(legend.position = "bottom")),
-      panel_title = paste0(comparison_name, " | 3'aTWAS overlap across five views"),
-      ncol = 5
+      panel_title = paste0(comparison_name, " | 3'aTWAS overlap across ", length(plots), " views"),
+      ncol = panel_ncol(length(plots))
     )
     panel_dir <- file.path(output_dir, comparison_name, "Panels")
     dir.create(panel_dir, recursive = TRUE, showWarnings = FALSE)
-    base <- file.path(panel_dir, paste0("Figure_", comparison_name, "_TWAS_5Views"))
-    save_grob(panel, paste0(base, ".png"), width = 20.0, height = 6.0)
-    save_grob(panel, paste0(base, ".pdf"), width = 20.0, height = 6.0)
+    base <- file.path(panel_dir, paste0("Figure_", comparison_name, "_TWAS_AllViews"))
+    tw <- 4.0 * panel_ncol(length(plots)); th <- 1.0 + 5.0 * panel_nrow(length(plots))
+    save_grob(panel, paste0(base, ".png"), width = tw, height = th)
+    save_grob(panel, paste0(base, ".pdf"), width = tw, height = th)
   }
   invisible(TRUE)
 }
