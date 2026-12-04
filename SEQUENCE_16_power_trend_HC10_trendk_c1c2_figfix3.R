@@ -1,6 +1,6 @@
 #!/usr/bin/env Rscript
 
-PIPELINE_BUILD <- "SEQUENCE_JOURNAL_READY_2026-12-04_EXTRA"
+PIPELINE_BUILD <- "SEQUENCE_JOURNAL_READY_2026-12-04_NB12TREND"
 
 # =============================================================================
 # SEQUENCE MANUSCRIPT ANALYSIS
@@ -182,8 +182,8 @@ top_n_target <- 5000L
 #   pareto (default, primary): k chosen per comparison from the data. PASs are
 #     ordered by |PC1 loading| of the VST matrix within each condition. For each
 #     candidate k the score is the gain in fit (gamma deviance of the gene-wise
-#     dispersions) of separate power trends for the Leading Edge and Remainder
-#     over one power trend (grid of 250, 25, then 1). At the peak, every usable
+#     dispersions) of separate NB1+NB2 trends (a0 + a1/mean) for the Leading Edge
+#     and Remainder over one such trend (grid of 250, 25, then 1). At the peak, every usable
 #     PAS is good (fits the Leading Edge trend better) or cost (fits the
 #     Remainder trend better); walking down the ranking, cumulative good and cost
 #     form a Pareto front and k* is its knee (pareto_knee). No p-value, fold
@@ -1468,38 +1468,32 @@ compute_pc1_loading_table <- function(value_df, sample_names, top_n = top_n_targ
   )
 }
 
-# Power-trend fit and gamma deviance used only to choose the trend-based k.
-# Same fitting rule as fit_power_trend(); the deviance is evaluated on all
-# usable PASs of the set.
-power_trend_dev_fun <- function(p, x, y) {
-  f <- exp(p[1]) + exp(p[2]) * x^(-exp(p[3]))
-  sum(y / f - log(y / f) - 1)
-}
-
-# Fitted power-trend parameters (log scale), or NULL if the fit fails.
-power_trend_params <- function(bm, ge) {
+# NB dispersion trend: dispersion = a0 + a1 / mean, i.e. variance =
+# mean + a1 * mean (NB1 part) + a0 * mean^2 (NB2 part). Fitted exactly as
+# DESeq2's parametric trend (gamma GLM with identity link, iterative removal of
+# PASs whose gene-wise/fitted ratio is outside 1e-4..15). Used to choose k, for
+# the c1/c2 figures, and (through DESeq2 itself) in every DESeq2 analysis.
+nb_trend_params <- function(bm, ge) {
   if (length(ge) < 100L) return(NULL)
-  p    <- c(log(0.1), log(1), log(1))
-  keep <- rep(TRUE, length(ge))
+  co <- c(0.1, 1); keep <- rep(TRUE, length(ge))
   for (it in 1:20) {
-    opt <- tryCatch(stats::optim(p, power_trend_dev_fun, x = bm[keep], y = ge[keep],
-                                 method = "Nelder-Mead", control = list(maxit = 5000)), error = function(e) NULL)
-    if (is.null(opt) || !all(is.finite(opt$par))) return(NULL)
-    p_new <- opt$par
-    f     <- exp(p_new[1]) + exp(p_new[2]) * bm^(-exp(p_new[3]))
-    keep  <- is.finite(f) & ge / f > 1e-4 & ge / f < 15
+    fit <- tryCatch(suppressWarnings(stats::glm(ge[keep] ~ I(1 / bm[keep]), family = stats::Gamma(link = "identity"),
+                                                start = co)), error = function(e) NULL)
+    if (is.null(fit)) return(NULL)
+    old <- co; co <- unname(stats::coef(fit))
+    if (!all(is.finite(co)) || any(co <= 0)) return(NULL)
+    f <- co[1] + co[2] / bm
+    keep <- ge / f > 1e-4 & ge / f < 15
     if (sum(keep) < 100L) return(NULL)
-    done  <- sum((p_new - p)^2) < 1e-6
-    p <- p_new
-    if (done) break
+    if (sum(log(co / old)^2) < 1e-6) break
   }
-  p
+  co
 }
-
-power_trend_deviance <- function(bm, ge) {
-  p <- power_trend_params(bm, ge)
-  if (is.null(p)) return(NA_real_)
-  d <- power_trend_dev_fun(p, bm, ge)
+nb_trend_at <- function(co, x) co[1] + co[2] / x
+nb_trend_deviance <- function(bm, ge) {
+  co <- nb_trend_params(bm, ge)
+  if (is.null(co)) return(NA_real_)
+  f <- nb_trend_at(co, bm); d <- sum(ge / f - log(ge / f) - 1)
   if (is.finite(d)) d else NA_real_
 }
 
@@ -1558,15 +1552,15 @@ evs_cutoff_k <- function(count_matrix, coldata, track_key = "vst_evs", record = 
   r_untrt <- cond_rank(colnames(norm)[coldata$condition == "untrt"])
 
   use <- is.finite(ge) & ge >= 1e-6 & is.finite(bm) & bm > 0
-  d_all <- power_trend_deviance(bm[use], ge[use])
+  d_all <- nb_trend_deviance(bm[use], ge[use])
   min_set <- 500L                                   # each side needs enough PASs for a stable trend
   score <- function(k) {
     le <- evs_le_mask(r_trt, r_untrt, k, nrow(norm))[use]
     if (sum(le) < min_set || sum(!le) < min_set) return(NA_real_)
-    s <- d_all - power_trend_deviance(bm[use][le], ge[use][le]) - power_trend_deviance(bm[use][!le], ge[use][!le])
+    s <- d_all - nb_trend_deviance(bm[use][le], ge[use][le]) - nb_trend_deviance(bm[use][!le], ge[use][!le])
     if (is.finite(s)) s else NA_real_
   }
-  if (!is.finite(d_all)) stop("[", label, "] power-trend fit for all PASs failed; cannot choose k by the trend.")
+  if (!is.finite(d_all)) stop("[", label, "] dispersion-trend fit for all PASs failed; cannot choose k by the trend.")
   k_max <- min(15000L, floor(nrow(norm) / 2))
   scan <- data.frame(k = integer(0), score = numeric(0))
   run_grid <- function(ks) {
@@ -1586,9 +1580,9 @@ evs_cutoff_k <- function(count_matrix, coldata, track_key = "vst_evs", record = 
   {
     # Trends at the peak; each usable PAS is good (delta > 0) or cost (delta < 0).
     le_pk <- evs_le_mask(r_trt, r_untrt, k_peak, nrow(norm))[use]
-    pL <- power_trend_params(bm[use][le_pk], ge[use][le_pk]); pR <- power_trend_params(bm[use][!le_pk], ge[use][!le_pk])
+    pL <- nb_trend_params(bm[use][le_pk], ge[use][le_pk]); pR <- nb_trend_params(bm[use][!le_pk], ge[use][!le_pk])
     if (is.null(pL) || is.null(pR)) stop("[", label, "] trend fit at the peak failed; cannot build the Pareto front.")
-    trend_at <- function(p, x) exp(p[1]) + exp(p[2]) * x^(-exp(p[3]))
+    trend_at <- nb_trend_at
     gdev <- function(y, f) y / f - log(y / f) - 1
     delta <- gdev(ge[use], trend_at(pR, bm[use])) - gdev(ge[use], trend_at(pL, bm[use]))
     entry <- evs_entry_rank(r_trt, r_untrt, nrow(norm))[use]   # k at which the PAS enters the Leading Edge
@@ -1721,48 +1715,6 @@ build_eigenvector_split <- function(count_matrix, coldata, track_key, record = T
   )
 }
 
-# Power dispersion trend: dispersion = a0 + a1 * mean^(-b).
-# Fitted like DESeq2's parametric trend (gamma deviance, iterative removal of
-# PASs whose gene-wise/fitted ratio is outside 1e-4..15), but b is estimated
-# instead of being fixed at 1.
-fit_power_trend <- function(dds, dataset_name = "") {
-  mc  <- S4Vectors::mcols(dds)
-  bm  <- mc$baseMean
-  ge  <- mc$dispGeneEst
-  use <- is.finite(ge) & ge >= 1e-6 & is.finite(bm) & bm > 0
-  bm <- bm[use]; ge <- ge[use]
-  if (length(ge) < 100L) stop("too few PASs with gene-wise dispersions for the power trend (", length(ge), ")")
-
-  dev <- function(p, x, y) {                     # gamma deviance, log-parameters
-    f <- exp(p[1]) + exp(p[2]) * x^(-exp(p[3]))
-    sum(y / f - log(y / f) - 1)
-  }
-  p    <- c(log(0.1), log(1), log(1))            # start at DESeq2's shape (b = 1)
-  keep <- rep(TRUE, length(ge))
-  for (it in 1:20) {
-    opt   <- stats::optim(p, dev, x = bm[keep], y = ge[keep],
-                          method = "Nelder-Mead", control = list(maxit = 5000))
-    if (!all(is.finite(opt$par)) || !is.finite(opt$value)) stop("power-trend optimisation returned non-finite values")
-    p_new <- opt$par
-    f     <- exp(p_new[1]) + exp(p_new[2]) * bm^(-exp(p_new[3]))
-    keep  <- is.finite(f) & ge / f > 1e-4 & ge / f < 15
-    if (sum(keep) < 100L) stop("too few PASs left after the outlier step")
-    done  <- sum((p_new - p)^2) < 1e-6
-    p <- p_new
-    if (done) break
-  }
-  a0 <- exp(p[1]); a1 <- exp(p[2]); b <- exp(p[3])
-  fitted <- a0 + a1 * bm^(-b)
-  if (!all(is.finite(c(a0, a1, b))) || any(!is.finite(fitted)) || any(fitted <= 0) || sum(keep) < 100L) {
-    stop("power-trend fit not finite or too few PASs kept")
-  }
-  message(sprintf("[%s] Power trend: a0 = %.4f, a1 = %.4f, b = %.3f", dataset_name, a0, a1, b))
-  trend <- function(q) a0 + a1 * q^(-b)
-  attr(trend, "coefficients") <- c(a0 = a0, a1 = a1, b = b)
-  attr(trend, "fitType") <- "power"
-  trend
-}
-
 run_core_analysis <- function(count_mat, coldata, dataset_name, annot_df, write_full = TRUE, ape_prior_scale = NULL) {
   design_formula <- make_design_formula(coldata)
 
@@ -1779,15 +1731,8 @@ run_core_analysis <- function(count_mat, coldata, dataset_name, annot_df, write_
 
   dds <- DESeq2::estimateSizeFactors(dds)
   dds <- DESeq2::estimateDispersionsGeneEst(dds)
-  trend <- tryCatch(fit_power_trend(dds, dataset_name), error = function(e) {
-    message("[", dataset_name, "] Power trend failed (", conditionMessage(e), "); using DESeq2's parametric trend instead.")
-    NULL
-  })
-  if (is.null(trend)) {
-    dds <- DESeq2::estimateDispersionsFit(dds, fitType = "parametric")
-  } else {
-    DESeq2::dispersionFunction(dds) <- trend  # DESeq2 also sets the prior variance here
-  }
+  # NB1 + NB2 dispersion trend (a0 + a1 / mean), fitted to this view's own PASs.
+  dds <- DESeq2::estimateDispersionsFit(dds, fitType = "parametric")
   dds <- DESeq2::estimateDispersionsMAP(dds)
   dds <- DESeq2::nbinomWaldTest(dds, betaPrior = FALSE)
 
@@ -2468,7 +2413,7 @@ plot_final_volcano <- function(df, dataset_name, short_title = NULL, label_genes
 #   c2 = per condition, where PASs (walking down that condition's |PC1|
 #        ranking) switch to clearly fitting the Leading Edge dispersion trend:
 #        each PAS scores 1 if its gene-wise dispersion fits the Leading Edge
-#        power trend better than the Remainder power trend (lower gamma
+#        dispersion trend better than the Remainder dispersion trend (lower gamma
 #        deviance), else 0; a three-segment least-squares fit gives c2 as the
 #        first breakpoint. SEQUENCE_C2_THETA=<share> uses a threshold instead.
 #   Regions: Remainder (inside c1), Divergence (inside c2 in both conditions,
@@ -2486,15 +2431,10 @@ record_figure_failure <- function(step, e) {
   message("FIGURE FAILED [", step, "]: ", msg)
 }
 
-c1c2_power_fit <- function(bm, ge) {
-  dev <- function(p, x, y) { f <- exp(p[1]) + exp(p[2]) * x^(-exp(p[3])); sum(y / f - log(y / f) - 1) }
-  p <- c(log(0.1), log(1), log(1)); keep <- rep(TRUE, length(ge))
-  for (it in 1:20) {
-    pn <- stats::optim(p, dev, x = bm[keep], y = ge[keep], method = "Nelder-Mead", control = list(maxit = 5000))$par
-    f <- exp(pn[1]) + exp(pn[2]) * bm^(-exp(pn[3])); keep <- ge / f > 1e-4 & ge / f < 15
-    done <- sum((pn - p)^2) < 1e-6; p <- pn; if (done) break
-  }
-  co <- exp(p); function(q) co[1] + co[2] * q^(-co[3])
+c1c2_trend_fit <- function(bm, ge) {
+  co <- nb_trend_params(bm, ge)
+  if (is.null(co)) stop("dispersion-trend fit failed for the c1/c2 figure")
+  function(q) nb_trend_at(co, q)
 }
 
 c1c2_three_segments <- function(f, n_grid = 400L, min_len = 50L) {
@@ -2571,7 +2511,7 @@ evs_c1_c2_figures <- function(comparison_name, track_key, evs, coldata) {
   n_ids <- length(ids); z_t <- evs_rank_z(r_trt, n_ids); z_u <- evs_rank_z(r_untrt, n_ids); R_k <- evs_rank_z(k, n_ids)
   circ <- identical(EVS_SHAPE, "circle"); score <- sqrt(z_t^2 + z_u^2)
   le <- evs_le_mask(r_trt, r_untrt, k, n_ids)
-  fL <- c1c2_power_fit(bm[use & le], ge[use & le]); fR <- c1c2_power_fit(bm[use & !le], ge[use & !le])
+  fL <- c1c2_trend_fit(bm[use & le], ge[use & le]); fR <- c1c2_trend_fit(bm[use & !le], ge[use & !le])
   sdv <- function(y, f) y / f - log(y / f) - 1
   fits_le <- as.numeric(use & (sdv(ge, fR(bm)) - sdv(ge, fL(bm)) > 0)); fits_le[is.na(fits_le)] <- 0
   c2_for <- function(r) {
@@ -2962,7 +2902,7 @@ write_methods_note <- function() {
     "The analytical unit was the polyadenylation-site (PAS) feature defined by OrigID in the WTTS-Seq raw-count matrix. PASs were retained as separate observations throughout differential testing and gene symbols were retained as annotation. Four comparisons were analyzed: RT0 versus ZT6, RT2 versus ZT8, RT4 versus ZT10, and RT8 versus ZT14. Within each pairwise comparison, PASs with zero counts across every treatment and control sample were removed before EVS and differential-expression analysis; all remaining nonzero PASs were retained.",
     "",
     "## Eigenvector splitting",
-    sprintf("PASs were ranked on the DESeq2 variance-stabilizing transformation (blind) of the full comparison matrix. In pareto mode k was chosen from this ranking (the knee of the cumulative good-versus-cost Pareto front, where good and cost PASs fit the Leading Edge or Remainder dispersion trend better at the trend peak). Within each condition, prcomp was applied to the transposed feature-by-sample matrix with centering and without scaling. PASs were ranked by absolute PC1 loading within each condition, with k = %s. Ranks were put on a common normal scale, z = qnorm(1 - (rank - 0.5) / (2N)); with the %s shape the Leading Edge was %s, and all other PASs formed the Remainder. The Original, Leading Edge and Remainder were each analysed with DESeq2 (own size factors and gene-wise dispersions, power dispersion trend, BH within the view); the Leading Edge and Remainder were shrunk with the apeglm prior estimated on the Original of the same comparison.", if (identical(EVS_K_METHOD, "pareto")) "k* (chosen per comparison by the Pareto knee; Table_EVS_Trend_K.csv)" else format(top_n_target), EVS_SHAPE,
+    sprintf("PASs were ranked on the DESeq2 variance-stabilizing transformation (blind) of the full comparison matrix. In pareto mode k was chosen from this ranking (the knee of the cumulative good-versus-cost Pareto front, where good and cost PASs fit the Leading Edge or Remainder dispersion trend better at the trend peak). Within each condition, prcomp was applied to the transposed feature-by-sample matrix with centering and without scaling. PASs were ranked by absolute PC1 loading within each condition, with k = %s. Ranks were put on a common normal scale, z = qnorm(1 - (rank - 0.5) / (2N)); with the %s shape the Leading Edge was %s, and all other PASs formed the Remainder. The Original, Leading Edge and Remainder were each analysed with DESeq2 (own size factors and gene-wise dispersions, DESeq2's parametric dispersion trend a0 + a1/mean fitted to the view's own PASs, i.e. variance = mean + a1*mean (NB1) + a0*mean^2 (NB2), so the Leading Edge and Remainder each get their own NB1/NB2 balance; BH within the view); the Leading Edge and Remainder were shrunk with the apeglm prior estimated on the Original of the same comparison.", if (identical(EVS_K_METHOD, "pareto")) "k* (chosen per comparison by the Pareto knee; Table_EVS_Trend_K.csv)" else format(top_n_target), EVS_SHAPE,
             if (identical(EVS_SHAPE, "circle")) "every PAS with sqrt(z_trt^2 + z_untrt^2) at or beyond the radius of rank k" else "the union of the two conditions' top-k sets"),
     paste0("PASs present in both condition-specific top-loading sets were classified as Joint; PASs present in only one set were classified as Disjoint for that condition. Joint plus both Disjoint sets formed the Leading Edge, and all other PASs formed the Remainder. EVS defined PAS membership only. Downstream DESeq2 analyses received the corresponding raw-count subset and estimated normalization and dispersion parameters within that analysis view. The reported views were ", paste(analysis_view_levels, collapse = ", "), "."),
     "",
@@ -2996,10 +2936,10 @@ write_methods_note <- function() {
     "Human 3'aTWAS gene symbols were mapped to rat gene symbols by combining database-supported babelgene human-to-rat ortholog mappings (top=FALSE) with direct case-insensitive symbol-equivalent matches present in the WTTS annotation. For every comparison and analysis view, mapped TWAS orthologs were intersected with Standard, Strong, Weak, and HBFSS WTTS discoveries. Concise TWAS tables reported the human TWAS symbol, rat ortholog, total TWAS records, distinct TWAS transcript count, TWAS multi-transcript/APA status, total WTTS PAS count, WTTS multi-PAS/APA status, significant WTTS PAS identifiers, significant multi-PAS status, and the method(s) and analysis view in which significance was observed.",
     "",
     "## Additional analyses",
-    sprintf("Validation, alternative polyadenylation, 3'aTWAS enrichment and the time-course model ran after all results above and did not change them. Every validation re-analysis repeated the complete procedure on its own counts (VST ranking, k by the %s method, %s split, power dispersion trend, apeglm, BH) with nothing reused from the observed data. (1) Simulation: negative-binomial counts were drawn from the fitted means, size factors and dispersion trends (with their prior variances) of %s, with a shared animal-level effect for PASs of the same gene; scenarios: no true changes; 6%% of PASs changed (|log2FC| 0.5, 1 and 2, 2%% each) with one dispersion population, with the Leading Edge and Remainder trends, with continuous dispersion heterogeneity, and with two random dispersion populations plus a latent factor unrelated to dispersion that dominates PC1; %d data sets per scenario. Empirical FDR was the mean false discovery proportion of the Standard call, with an empirical-Bernstein 95%% interval; power was the share of true changes called. (2) Real-data null: wild-type mouse liver 3' mRNA-seq (GSE151173), six animals at each of six time points, split 3 vs 3 within one time point (10 splits per time point), so every call is false. (3) Stability: every leave-one-animal-out-per-group subset (25 per comparison) was re-analysed; k, Leading Edge overlap (Jaccard) and the share of full-data Standard calls reproduced were recorded.", EVS_K_METHOD, EVS_SHAPE, SIM_BASE, SIM_REPS),
+    sprintf("Validation, alternative polyadenylation, 3'aTWAS enrichment and the time-course model ran after all results above and did not change them. Every validation re-analysis repeated the complete procedure on its own counts (VST ranking, k by the %s method, %s split, parametric dispersion trend, apeglm, BH) with nothing reused from the observed data. (1) Simulation: negative-binomial counts were drawn from the fitted means, size factors and dispersion trends (with their prior variances) of %s, with a shared animal-level effect for PASs of the same gene; scenarios: no true changes; 6%% of PASs changed (|log2FC| 0.5, 1 and 2, 2%% each) with one dispersion population, with the Leading Edge and Remainder trends, with continuous dispersion heterogeneity, and with two random dispersion populations plus a latent factor unrelated to dispersion that dominates PC1; %d data sets per scenario. Empirical FDR was the mean false discovery proportion of the Standard call, with an empirical-Bernstein 95%% interval; power was the share of true changes called. (2) Real-data null: wild-type mouse liver 3' mRNA-seq (GSE151173), six animals at each of six time points, split 3 vs 3 within one time point (10 splits per time point), so every call is false. (3) Stability: every leave-one-animal-out-per-group subset (25 per comparison) was re-analysed; k, Leading Edge overlap (Jaccard) and the share of full-data Standard calls reproduced were recorded.", EVS_K_METHOD, EVS_SHAPE, SIM_BASE, SIM_REPS),
     sprintf("Alternative polyadenylation: gene units were gene symbol, chromosome and strand, with PASs ordered 5' to 3' by peak position. Relative PAS usage was tested with edgeR quasi-likelihood GLMs (robust dispersion) with offsets from the Original DESeq2 size factors and diffSpliceDGE (gene-level Simes, BH). The two most used PASs of each gene (mean normalized count >= %d each) formed a proximal/distal pair; RED = treatment log2FC of the distal minus the proximal PAS, tested by the gene-level diffSpliceDGE test of the pair, BH < %.2f; RED > 0 is a distal shift (longer 3' end), RED < 0 a proximal shift.", APA_MIN_MEAN, APA_FDR),
     "3'aTWAS enrichment: per comparison, Firth logistic regression (logistf, profile-likelihood intervals) of a gene-level outcome on 3'aTWAS ortholog status, adjusted for log1p(PASs per gene) and log1p(mean count). Outcomes: differential APA (gene Simes FDR < 0.10) and a Standard abundance call at any PAS of the gene, Original and VSTEVS, on the same gene background (genes with a human ortholog). BH across all tests.",
-    sprintf("Time course: all 40 animals in one DESeq2 model, ~ time + condition + time:condition, with the power dispersion trend. The recovery effect at each time was the Wald test of the condition effect at that time; the time-varying effect was the likelihood-ratio test against ~ time + condition; BH < %.2f.", BH_FDR_STANDARD),
+    sprintf("Time course: all 40 animals in one DESeq2 model, ~ time + condition + time:condition, with DESeq2's parametric dispersion trend. The recovery effect at each time was the Wald test of the condition effect at that time; the time-varying effect was the likelihood-ratio test against ~ time + condition; BH < %.2f.", BH_FDR_STANDARD),
     "",
     "## Output organization",
     "Original (No EVS), VSTEVS Lead, and VSTEVS Rem were written to separate folders within each comparison for view-specific tables. Manuscript figures were organized as comparison-level panels so related volcano, PCA/EVS, and 3'aTWAS results could be reviewed side by side without redundant individual images. The curated figure archive SEQUENCE_ALL_FIGURES.zip contained manuscript PNG panels only. The separate archive SEQUENCE_ALL_TABLES.zip contained the overall differential-expression method-count table, quantitative EVS/PCA evidence table, one all-view significant-PAS table and method-count table for each comparison, and the combined 3'aTWAS PAS-, gene-, and method-summary tables."
@@ -4194,7 +4134,7 @@ run_twas_overlap_analysis <- function() {
 # These stages run after the main analysis and the 3'aTWAS overlap. None of
 # them changes any call, count, table or figure produced above. Every stage
 # uses the pipeline's own rules (VST ranking, the selected k method and shape,
-# power dispersion trend, Standard = BH < 0.10 and |apeglm LFC| >= 1).
+# parametric dispersion trend, Standard = BH < 0.10 and |apeglm LFC| >= 1).
 #   Validation 1  Simulation: counts drawn from one comparison's fitted values
 #                 with known true changes; empirical FDR and power of the
 #                 Standard call, Original vs VSTEVS.             Figure V1
@@ -4290,7 +4230,7 @@ ensure_cran_package <- function(pkg) {
 # One complete re-analysis of a count matrix with the pipeline's own rules: VST
 # ranking, k by the selected method (fresh for this matrix; nothing is reused
 # from the observed data), EVS split by the selected shape, then the Original,
-# Leading Edge and Remainder DESeq2 analyses (power trend, apeglm, BH).
+# Leading Edge and Remainder DESeq2 analyses (parametric trend, apeglm, BH).
 validation_reanalysis <- function(y, coldata, label, annot_df) {
   y <- coerce_raw_count_matrix_for_deseq2(y, context = label)
   y <- y[rowSums(y) > 0, , drop = FALSE]
@@ -4862,7 +4802,7 @@ plot_twas_enrichment_figure <- function(d) {
 # 40-SAMPLE TIME-COURSE MODEL
 # =============================================================================
 # All 40 animals in one DESeq2 model, ~ time + condition + time:condition (time
-# = recovery time point, each with its own control group), power dispersion
+# = recovery time point, each with its own control group), parametric dispersion
 # trend as in the pairwise analyses. Per-time recovery effect: Wald test of the
 # condition effect at that time (main + interaction). Time-varying effect: LRT
 # of the full model against ~ time + condition. BH < 0.10 throughout.
@@ -4876,8 +4816,7 @@ run_time_course <- function() {
   dds <- DESeq2::DESeqDataSetFromMatrix(raw, colData = cd, design = ~ time + condition + time:condition)
   dds <- DESeq2::estimateSizeFactors(dds)
   dds <- DESeq2::estimateDispersionsGeneEst(dds)
-  trend <- tryCatch(fit_power_trend(dds, "TimeCourse"), error = function(e) NULL)
-  if (is.null(trend)) dds <- DESeq2::estimateDispersionsFit(dds, fitType = "parametric") else DESeq2::dispersionFunction(dds) <- trend
+  dds <- DESeq2::estimateDispersionsFit(dds, fitType = "parametric")
   dds <- DESeq2::estimateDispersionsMAP(dds)
   lrt <- DESeq2::nbinomLRT(dds, reduced = ~ time + condition)
   int <- as.data.frame(DESeq2::results(lrt, alpha = BH_FDR_STANDARD))
