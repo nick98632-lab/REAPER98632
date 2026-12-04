@@ -1,4 +1,15 @@
 # =============================================================================
+# POWER-TREND REVISION — 2026-12-04
+# Only change from the 2026-08-23 HC10 file: every DESeq2 analysis view uses the
+# power dispersion trend, dispersion = a0 + a1 * mean^(-b), with b estimated
+# (gamma deviance, same outlier rule as DESeq2's parametric fit), instead of
+# DESeq2's default parametric trend (b fixed at 1). If the power fit fails for a
+# view, that view falls back to the parametric trend (reported in the log).
+# Cutoffs, EVS, HC, HBFSS, Standard/Strong/Weak and BH are unchanged. Output
+# goes to exports/sequence_final_three_cutoffs_power (the old run is kept).
+# =============================================================================
+#
+# =============================================================================
 # HC10 REVISION — 2026-08-23
 # Higher Criticism is restricted to the lowest 10% of ordered empirical-null
 # p-values (HC_ALPHA0 = 0.10) and requires HCmax > 0. This revision writes to
@@ -7,7 +18,7 @@
 
 #!/usr/bin/env Rscript
 
-PIPELINE_BUILD <- "SEQUENCE_REFINED_EMPIRICAL_EVS_HC10_2026-08-23"
+PIPELINE_BUILD <- "SEQUENCE_REFINED_EMPIRICAL_EVS_HC10_POWER_TREND_2026-12-04"
 
 # =============================================================================
 # SEQUENCE MANUSCRIPT ANALYSIS
@@ -464,7 +475,7 @@ if (!SEQUENCE_CHILD_RUN) {
 
   multi_root <- Sys.getenv(
     "SEQUENCE_MULTI_ROOT",
-    unset = file.path(repo_guess, "exports", "sequence_final_three_cutoffs")
+    unset = file.path(repo_guess, "exports", "sequence_final_three_cutoffs_power")
   )
   if (dir.exists(multi_root)) unlink(multi_root, recursive = TRUE, force = TRUE)
   dir.create(multi_root, recursive = TRUE, showWarnings = FALSE)
@@ -875,7 +886,7 @@ repo_root <- find_repo_root()
 
 multi_output_root <- Sys.getenv(
   "SEQUENCE_MULTI_ROOT",
-  unset = file.path(repo_root, "exports", "sequence_final_three_cutoffs")
+  unset = file.path(repo_root, "exports", "sequence_final_three_cutoffs_power")
 )
 output_dir <- file.path(multi_output_root, CUTOFF_METHOD_SLUG)
 
@@ -1994,6 +2005,47 @@ build_eigenvector_split <- function(comparison_name, count_matrix, coldata, trac
   )
 }
 
+# Power dispersion trend: dispersion = a0 + a1 * mean^(-b). Fitted like DESeq2's
+# parametric trend (gamma deviance, iterative removal of PASs whose
+# gene-wise/fitted ratio is outside 1e-4..15), but b is estimated instead of
+# being fixed at 1.
+fit_power_trend <- function(dds, dataset_name = "") {
+  mc  <- S4Vectors::mcols(dds)
+  bm  <- mc$baseMean
+  ge  <- mc$dispGeneEst
+  use <- is.finite(ge) & ge >= 1e-6 & is.finite(bm) & bm > 0
+  bm <- bm[use]; ge <- ge[use]
+  if (length(ge) < 100L) stop("too few PASs with gene-wise dispersions for the power trend (", length(ge), ")")
+  dev <- function(p, x, y) {                     # gamma deviance, log-parameters
+    f <- exp(p[1]) + exp(p[2]) * x^(-exp(p[3]))
+    sum(y / f - log(y / f) - 1)
+  }
+  p    <- c(log(0.1), log(1), log(1))            # start at DESeq2's shape (b = 1)
+  keep <- rep(TRUE, length(ge))
+  for (it in 1:20) {
+    opt   <- stats::optim(p, dev, x = bm[keep], y = ge[keep],
+                          method = "Nelder-Mead", control = list(maxit = 5000))
+    if (!all(is.finite(opt$par)) || !is.finite(opt$value)) stop("power-trend optimisation returned non-finite values")
+    p_new <- opt$par
+    f     <- exp(p_new[1]) + exp(p_new[2]) * bm^(-exp(p_new[3]))
+    keep  <- is.finite(f) & ge / f > 1e-4 & ge / f < 15
+    if (sum(keep) < 100L) stop("too few PASs left after the outlier step")
+    done  <- sum((p_new - p)^2) < 1e-6
+    p <- p_new
+    if (done) break
+  }
+  a0 <- exp(p[1]); a1 <- exp(p[2]); b <- exp(p[3])
+  fitted <- a0 + a1 * bm^(-b)
+  if (!all(is.finite(c(a0, a1, b))) || any(!is.finite(fitted)) || any(fitted <= 0) || sum(keep) < 100L) {
+    stop("power-trend fit not finite or too few PASs kept")
+  }
+  message(sprintf("[%s] Power trend: a0 = %.4f, a1 = %.4f, b = %.3f", dataset_name, a0, a1, b))
+  trend <- function(q) a0 + a1 * q^(-b)
+  attr(trend, "coefficients") <- c(a0 = a0, a1 = a1, b = b)
+  attr(trend, "fitType") <- "power"
+  trend
+}
+
 run_core_analysis <- function(count_mat, coldata, dataset_name, annot_df) {
   design_formula <- make_design_formula(coldata)
 
@@ -2008,10 +2060,20 @@ run_core_analysis <- function(count_mat, coldata, dataset_name, annot_df) {
 
   dds <- dds[rowSums(DESeq2::counts(dds)) > 0, ]
 
-  dds <- DESeq2::DESeq(
-    dds,
-    betaPrior = FALSE
-  )
+  # Power dispersion trend (replaces DESeq2::DESeq()'s default parametric trend).
+  dds <- DESeq2::estimateSizeFactors(dds)
+  dds <- DESeq2::estimateDispersionsGeneEst(dds)
+  trend <- tryCatch(fit_power_trend(dds, dataset_name), error = function(e) {
+    message("[", dataset_name, "] Power trend failed (", conditionMessage(e), "); using DESeq2's parametric trend instead.")
+    NULL
+  })
+  if (is.null(trend)) {
+    dds <- DESeq2::estimateDispersionsFit(dds, fitType = "parametric")
+  } else {
+    DESeq2::dispersionFunction(dds) <- trend  # DESeq2 also sets the prior variance here
+  }
+  dds <- DESeq2::estimateDispersionsMAP(dds)
+  dds <- DESeq2::nbinomWaldTest(dds, betaPrior = FALSE)
 
   res <- DESeq2::results(
     dds,
@@ -2986,7 +3048,7 @@ write_methods_note <- function() {
     "PASs present in both condition-specific top-k* sets were classified as Joint; PASs present in only one set were classified as Disjoint for that condition. Joint plus both Disjoint sets formed the Leading Edge, and all other PASs formed the Remainder. EVS defined PAS membership only. Downstream DESeq2 analyses received the corresponding raw-count subset and estimated normalization and dispersion parameters within that analysis view. The five reported views were Original (No EVS), NormEVS Lead, NormEVS Rem, RawEVS Lead, and RawEVS Rem.",
     "",
     "## DESeq2 model and log2 fold-change shrinkage",
-    "Each analysis view was modeled independently with DESeq2 using a negative-binomial generalized linear model with design ~ condition and ZT/untrt as the reference. DESeq2 estimated median-of-ratios size factors, gene-wise dispersions, the mean-dispersion relationship, final dispersions, and Wald statistics for the RT/trt coefficient. Log2 fold changes were then shrunken with apeglm. The apeglm-shrunken log2 fold change was the reported effect estimate, the effect term in HBFSS, the direction indicator, and the x-coordinate for all significance figures.",
+    "Each analysis view was modeled independently with DESeq2 using a negative-binomial generalized linear model with design ~ condition and ZT/untrt as the reference. DESeq2 estimated median-of-ratios size factors and gene-wise dispersions; the mean-dispersion relationship was a power trend, dispersion = a0 + a1 x mean^(-b), with b estimated by gamma-deviance fitting (same outlier rule as DESeq2's parametric fit; DESeq2's parametric trend was used for any view where the power fit failed). DESeq2 then estimated final (MAP) dispersions and Wald statistics for the RT/trt coefficient. Log2 fold changes were then shrunken with apeglm. The apeglm-shrunken log2 fold change was the reported effect estimate, the effect term in HBFSS, the direction indicator, and the x-coordinate for all significance figures.",
     "",
     "## Standard effect",
     sprintf("The Standard effect used the ordinary two-sided DESeq2 Wald p-value with Benjamini-Hochberg adjustment at FDR %.2f and the prespecified manuscript effect boundary on the apeglm-shrunken estimate. A PAS was reported as Standard when padj < %.2f and |apeglm LFC| >= %.1f. The ordinary DESeq2 Wald p-value/padj were retained separately from the empirical-null p-value used for HBFSS.", BH_FDR_STANDARD, BH_FDR_STANDARD, lfc_boundary),
