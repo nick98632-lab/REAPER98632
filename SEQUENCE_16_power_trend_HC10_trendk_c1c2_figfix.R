@@ -21,17 +21,16 @@ PIPELINE_BUILD <- "SEQUENCE_JOURNAL_READY_2026-08-22_1808"
 #
 # ANALYSIS VIEWS PER COMPARISON
 #   Original (No EVS)
-#   NormEVS Lead
-#   NormEVS Rem
-#   RawEVS Lead
-#   RawEVS Rem
+#   VSTEVS Lead
+#   VSTEVS Rem
 #
 # EIGENVECTOR SPLITTING
-# NormEVS uses DESeq2 median-of-ratios normalized counts before PCA. RawEVS
-# uses raw counts before PCA. Within each condition, prcomp is applied directly
-# to the corresponding feature-by-sample matrix, absolute PC1 feature loadings
-# are ranked, and the 5,000 highest-loading PASs are selected. PASs present in
-# both condition-specific top-5,000 sets are Joint; PASs present in only one set
+# VSTEVS uses the DESeq2 variance-stabilizing transformation (blind) of the full
+# comparison before PCA. Within each condition, prcomp is applied directly
+# to the feature-by-sample matrix, absolute PC1 feature loadings
+# are ranked, and the k highest-loading PASs are selected (k = 5,000, or chosen
+# from the data; see SEQUENCE_EVS_K_METHOD). PASs present in
+# both condition-specific top-k sets are Joint; PASs present in only one set
 # are Disjoint. Joint plus both Disjoint sets form the Leading Edge. All other
 # PASs form the Remainder. Downstream DESeq2 always receives raw counts for the
 # selected PAS subset and estimates its own size factors and dispersions.
@@ -176,18 +175,48 @@ top_n_target <- 5000L
 # EVS cutoff method (SEQUENCE_EVS_K_METHOD):
 #   fixed5000 (default): the fixed top-5,000 above, unchanged.
 #   trend: k chosen per comparison by the dispersion trend. PASs are ordered
-#     by |PC1 loading| of median-of-ratios normalized counts within each
-#     condition (the NormEVS ranking); for each candidate k the Leading Edge is
+#     by |PC1 loading| of the VST matrix within each
+#     condition (the VSTEVS ranking); for each candidate k the Leading Edge is
 #     the union of both conditions' top k. The score of k is the gain in fit
 #     (gamma deviance of the gene-wise dispersions) of separate power trends
 #     for the Leading Edge and the Remainder over one power trend for all PASs.
-#     k* maximizes the score (grid of 250, then 25, then 1). The same k* is used
-#     for NormEVS and RawEVS. Results go to a separate output folder.
+#     k* maximizes the score (grid of 250, then 25, then 1). Results go to a
+#     separate output folder.
+#   pareto: starts from the trend peak above, then fits the Leading Edge and
+#     Remainder power trends at that peak and labels every usable PAS good
+#     (fits the Leading Edge trend better, delta > 0) or cost (fits the Remainder
+#     trend better, delta < 0). Walking down the ranking (a PAS enters at
+#     min(treatment rank, control rank)), cumulative good and cost counts form a
+#     Pareto front for k = 1..k_max; k* is its knee, chosen by the regime-method
+#     rule (pareto_knee below). Results go to their own output folder.
 EVS_K_METHOD <- Sys.getenv("SEQUENCE_EVS_K_METHOD", unset = "fixed5000")
-if (!EVS_K_METHOD %in% c("fixed5000", "trend")) {
-  stop("SEQUENCE_EVS_K_METHOD must be 'fixed5000' or 'trend'.")
+if (!EVS_K_METHOD %in% c("fixed5000", "trend", "pareto")) {
+  stop("SEQUENCE_EVS_K_METHOD must be 'fixed5000', 'trend' or 'pareto'.")
 }
 evs_k_cache <- list()
+
+# EVS boundary shape (SEQUENCE_EVS_SHAPE). Both use the same per-condition PC1
+# rankings; ranks are put on a common scale z = qnorm(1 - (rank - 0.5) / (2N)).
+#   square (default): Leading Edge = top k in either condition (max of the two z).
+#   circle: Leading Edge = combined z, sqrt(z_trt^2 + z_untrt^2), at or beyond the
+#     radius R_k = qnorm(1 - (k - 0.5) / (2N)). The circle passes through the
+#     square's k cuts, so every square Leading Edge PAS is also in the circle's
+#     Leading Edge; the circle adds PASs that are moderately high in both
+#     conditions. Joint = both z >= R_k / sqrt(2); disjoint = the rest of the
+#     Leading Edge, assigned to the condition with the larger z.
+EVS_SHAPE <- Sys.getenv("SEQUENCE_EVS_SHAPE", unset = "square")
+if (!EVS_SHAPE %in% c("square", "circle")) stop("SEQUENCE_EVS_SHAPE must be 'square' or 'circle'.")
+
+evs_rank_z <- function(r, n) stats::qnorm(1 - (r - 0.5) / (2 * n))
+evs_le_mask <- function(r_trt, r_untrt, k, n) {      # TRUE = Leading Edge, for the chosen shape
+  if (identical(EVS_SHAPE, "square")) return(r_trt <= k | r_untrt <= k)
+  sqrt(evs_rank_z(r_trt, n)^2 + evs_rank_z(r_untrt, n)^2) >= evs_rank_z(k, n)
+}
+evs_entry_rank <- function(r_trt, r_untrt, n) {     # smallest k at which a PAS enters the Leading Edge
+  if (identical(EVS_SHAPE, "square")) return(pmin(r_trt, r_untrt))
+  sc <- sqrt(evs_rank_z(r_trt, n)^2 + evs_rank_z(r_untrt, n)^2)
+  as.integer(pmin(pmin(r_trt, r_untrt), pmax(1, ceiling(0.5 + 2 * n * (1 - stats::pnorm(sc)) - 1e-9))))
+}
 
 figure_dpi <- 320
 
@@ -246,28 +275,13 @@ dataset_short <- c(
   remainder_dataset = "Rem"
 )
 
-track_short <- c(
-  normalized_evs = "NormEVS",
-  raw_evs = "RawEVS",
-  vst_evs = "VSTEVS",
-  cpm_evs = "CPMEVS",
-  pearson_evs = "PearsonEVS"
-)
-track_abbr <- c(normalized_evs = "N", raw_evs = "R", vst_evs = "V", cpm_evs = "C", pearson_evs = "P")
+# EVS ranks PASs on the DESeq2 variance-stabilizing transformation (blind) of the
+# full comparison matrix (VSTEVS). DESeq2 always receives the raw-count subsets.
+track_short <- c(vst_evs = "VSTEVS")
+track_abbr <- c(vst_evs = "V")
 EVS_TRACKS_ALL <- names(track_short)
-
-# EVS tracks to run (SEQUENCE_EVS_TRACKS, comma-separated; default all five). Each track only
-# changes the matrix used for the within-condition PCA ranking; DESeq2 always gets raw counts.
-#   normalized_evs  DESeq2 median-of-ratios normalized counts
-#   raw_evs         raw counts
-#   vst_evs         DESeq2 variance-stabilizing transformation (blind)
-#   cpm_evs         counts per million (library-size scaling only)
-#   pearson_evs     analytic negative-binomial Pearson residuals (theta = 100, no clipping)
-EVS_TRACKS <- trimws(strsplit(Sys.getenv("SEQUENCE_EVS_TRACKS", unset = paste(EVS_TRACKS_ALL, collapse = ",")), ",")[[1]])
-if (!length(EVS_TRACKS) || !all(EVS_TRACKS %in% EVS_TRACKS_ALL)) {
-  stop("SEQUENCE_EVS_TRACKS must list tracks from: ", paste(EVS_TRACKS_ALL, collapse = ", "))
-}
-EVS_TRACKS <- unique(c("normalized_evs", EVS_TRACKS))   # NormEVS always runs first; it also carries the Original
+EVS_TRACKS <- "vst_evs"
+ORIGINAL_TRACK <- "vst_evs"   # the Original (No EVS) analysis is run once, inside this track
 
 analysis_view_levels <- c("Original (No EVS)",
                           as.vector(t(outer(unname(track_short[EVS_TRACKS]), c("Lead", "Rem"), paste))))
@@ -403,7 +417,8 @@ repo_root <- find_repo_root()
 output_dir <- file.path(
   repo_root,
   "exports",
-  if (identical(EVS_K_METHOD, "trend")) "sequence_journal_ready_trend_k" else "sequence_journal_ready"
+  paste0(switch(EVS_K_METHOD, trend = "sequence_journal_ready_trend_k", pareto = "sequence_journal_ready_pareto_k", "sequence_journal_ready"),
+         if (identical(EVS_SHAPE, "circle")) "_circle" else "")
 )
 
 if (dir.exists(output_dir)) {
@@ -987,6 +1002,60 @@ assemble_one_legend_panel <- function(plot_list, panel_title, ncol = length(plot
   )
 }
 
+# Browsable index of every figure in the archive: Figure_Gallery.html sits at the
+# top of the output folder and of SEQUENCE_ALL_FIGURES.zip and opens the PNGs by
+# relative path, so it works straight from the unzipped folder in any browser.
+write_figure_gallery <- function(relative_files) {
+  files_js <- paste0("[", paste0('"', gsub('"', "", relative_files), '"', collapse = ","), "]")
+  html <- c(
+'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
+'<title>EVS figures</title><style>',
+':root{color-scheme:light dark;--bg:light-dark(#eef3f7,#0a2540);--ink:light-dark(#0a2540,#e8f1f8);--mute:light-dark(#4b627a,#9fb6cc);--line:light-dark(#cfdbe6,#1d3c5c);--sky:light-dark(#1d6fb8,#8fd3ff);--pink:#ff5c8a}',
+'*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}',
+'.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}h1{font-weight:300;font-size:clamp(28px,4vw,44px);line-height:1.05;margin:0 0 8px}header p{margin:0;color:var(--mute);max-width:70ch}',
+'.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}.row label{font-size:13px;color:var(--mute)}',
+'.chip{font:inherit;font-size:14px;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:999px;padding:8px 14px;min-height:40px;cursor:pointer}.chip[aria-pressed=true]{background:var(--sky);border-color:var(--sky);color:light-dark(#fff,#0a2540)}',
+'.chip:focus-visible,.plate:focus-visible{outline:3px solid var(--pink);outline-offset:2px}',
+'section{margin-bottom:32px}h2{font-weight:600;font-size:20px;margin:0 0 12px}h2 span{font-weight:400;font-size:14px;color:var(--mute);margin-left:8px}',
+'.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--min,300px)),1fr));gap:14px}.wide{--min:560px}',
+'.plate{display:flex;flex-direction:column;background:#fff;border-radius:6px;overflow:hidden;cursor:zoom-in;border:0;padding:0;font:inherit;text-align:left;box-shadow:0 6px 18px rgba(10,37,64,.12)}',
+'.plate img{width:100%;height:auto;display:block}.plate span{padding:8px 10px;font-size:13px;color:#34495e;border-top:1px solid #e6edf3;overflow-wrap:anywhere}',
+'.lb{position:fixed;inset:0;background:rgba(6,22,40,.94);display:none;flex-direction:column;z-index:10}.lb.open{display:flex}',
+'.bar{display:flex;gap:8px;align-items:center;padding:10px 14px;color:#e8f1f8;font-size:14px}.bar b{flex:1;overflow-wrap:anywhere}',
+'.bar button{font:inherit;min-height:44px;min-width:44px;border-radius:6px;border:1px solid #2c4d70;background:#0f3154;color:#e8f1f8;cursor:pointer;padding:0 12px}',
+'.stage{flex:1;overflow:auto;display:flex;align-items:flex-start;justify-content:center;padding:0 12px 16px}.stage img{max-width:100%;height:auto;background:#fff}.stage.zoom img{max-width:none}',
+'</style></head><body>',
+sprintf('<header class="band"><h1>EVS figures</h1><p>k method: %s. Tracks: %s. %d figures; click one to open it full size, arrow keys step through.</p>',
+        EVS_K_METHOD, paste(unname(track_short[EVS_TRACKS]), collapse = ", "), length(relative_files)),
+'<div class="row" id="secRow"><label>Panel</label></div><div class="row" id="cmpRow"><label>Time point</label></div><div class="row" id="trRow"><label>Track</label></div></header>',
+'<main class="band" id="main"></main>',
+'<div class="lb" id="lb" role="dialog" aria-modal="true"><div class="bar"><button id="prev" aria-label="Previous">&#8249;</button><b id="nm"></b><button id="zoom">Actual size</button><button id="next" aria-label="Next">&#8250;</button><button id="close" aria-label="Close">&#10005;</button></div><div class="stage" id="stage"><img id="big" alt=""></div></div>',
+'<script>{',
+paste0('const FILES=', files_js, ';'),
+'const ORDER=["Discovery counts","Volcano","PCA","PC1 evidence","EVS sites","3\'aTWAS","c1/c2 2D","Other"];',
+'const WIDE=new Set(["Discovery counts","Volcano","HBFSS calibration","3\'aTWAS"]);',
+'const sec=n=>/EVS_Sites/.test(n)?"EVS sites":/c1_c2/.test(n)?"c1/c2 2D":/Volcano/.test(n)?"Volcano":/PCA_EVS/.test(n)?"PCA":/PC1_Evidence/.test(n)?"PC1 evidence":/TWAS/.test(n)?"3\'aTWAS":/HBFSS/.test(n)?"HBFSS calibration":/Discovery/.test(n)?"Discovery counts":"Other";',
+'const figs=FILES.map(f=>{const n=f.split("/").pop().replace(/\\.png$/i,"");const c=(n.match(/RT\\d_ZT\\d+/)||[""])[0];const t=(n.match(/(NormEVS|RawEVS|VSTEVS|CPMEVS|PearsonEVS)/)||[""])[0];return{f,n,sec:sec(n),cmp:c,tr:t}});',
+'const CMPS=[...new Set(figs.map(x=>x.cmp).filter(Boolean))].sort((a,b)=>(+a.match(/RT(\\d)/)[1])-(+b.match(/RT(\\d)/)[1]));',
+'const TRS=["NormEVS","RawEVS","VSTEVS","CPMEVS","PearsonEVS"].filter(t=>figs.some(x=>x.tr===t));',
+'const esc=s=>String(s).replace(/[&<>"\']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\\"":"&quot;","\'":"&#39;"}[c]));',
+'const st={sec:"All",cmp:"All",tr:"All"};let shown=[],cur=0;',
+'const chips=(id,k,vals)=>document.getElementById(id).insertAdjacentHTML("beforeend",["All",...vals].map(v=>`<button class="chip" data-k="${k}" data-v="${esc(v)}" aria-pressed="${v==="All"}">${esc(v)}</button>`).join(""));',
+'const render=()=>{shown=figs.filter(x=>(st.sec==="All"||x.sec===st.sec)&&(st.cmp==="All"||!x.cmp||x.cmp===st.cmp)&&(st.tr==="All"||!x.tr||x.tr===st.tr)).sort((a,b)=>ORDER.indexOf(a.sec)-ORDER.indexOf(b.sec));',
+'document.getElementById("main").innerHTML=shown.length?ORDER.map(s=>{const L=shown.filter(x=>x.sec===s);return L.length?`<section><h2>${esc(s)}<span>${L.length}</span></h2><div class="grid${WIDE.has(s)?" wide":""}">${L.map(x=>`<button class="plate" data-i="${shown.indexOf(x)}"><img loading="lazy" src="${esc(x.f)}" alt="${esc(x.n)}"><span>${esc(x.n.replace(/^Figure_/,"").replace(/_/g," "))}</span></button>`).join("")}</div></section>`:""}).join(""):"<p>No figures match these filters.</p>";};',
+'const lb=document.getElementById("lb"),big=document.getElementById("big"),stage=document.getElementById("stage");',
+'const open=i=>{cur=(i+shown.length)%shown.length;const x=shown[cur];big.src=x.f;big.alt=x.n;document.getElementById("nm").textContent=`${cur+1} / ${shown.length} \u00b7 ${x.n.replace(/^Figure_/,"").replace(/_/g," ")}`;lb.classList.add("open");stage.scrollTop=0;};',
+'const shut=()=>{lb.classList.remove("open");stage.classList.remove("zoom");};',
+'document.addEventListener("click",e=>{const c=e.target.closest(".chip");if(c){st[c.dataset.k]=c.dataset.v;document.querySelectorAll(`.chip[data-k="${c.dataset.k}"]`).forEach(b=>b.setAttribute("aria-pressed",b===c));render();return;}const p=e.target.closest(".plate");if(p)open(+p.dataset.i);});',
+'document.getElementById("prev").onclick=()=>open(cur-1);document.getElementById("next").onclick=()=>open(cur+1);document.getElementById("close").onclick=shut;document.getElementById("zoom").onclick=()=>stage.classList.toggle("zoom");',
+'document.addEventListener("keydown",e=>{if(!lb.classList.contains("open"))return;if(e.key==="Escape")shut();if(e.key==="ArrowLeft")open(cur-1);if(e.key==="ArrowRight")open(cur+1);});',
+'chips("secRow","sec",ORDER.filter(s=>figs.some(x=>x.sec===s)));chips("cmpRow","cmp",CMPS);chips("trRow","tr",TRS);render();',
+'}</script></body></html>')
+  path <- file.path(output_dir, "Figure_Gallery.html")
+  writeLines(html, path, useBytes = TRUE)
+  basename(path)
+}
+
 create_all_figures_zip <- function() {
   # The manuscript figure archive contains curated PNG panels only. Individual
   # per-view figures and duplicate PDF renditions remain available in the output
@@ -1028,6 +1097,7 @@ create_all_figures_zip <- function() {
   file_norm <- normalizePath(figure_files, winslash = "/", mustWork = TRUE)
   relative_files <- substring(file_norm, nchar(root_norm) + 2L)
   relative_files <- sort(unique(relative_files))
+  relative_files <- c(write_figure_gallery(relative_files), relative_files)   # gallery first in the ZIP
 
   old_wd <- getwd()
   on.exit(setwd(old_wd), add = TRUE)
@@ -1053,6 +1123,7 @@ create_all_tables_zip <- function() {
   add_if_exists(file.path(summary_table_dir, "Table_EVS_c1_c2_Summary.csv"))
   add_if_exists(file.path(summary_table_dir, "Table_EVS_Trend_K.csv"))
   for (f in list.files(summary_table_dir, pattern = "^Table_EVS_Trend_K_Scan_.*\\.csv$", full.names = TRUE)) add_if_exists(f)
+  for (f in list.files(summary_table_dir, pattern = "^Table_EVS_Pareto_Front_.*\\.csv$", full.names = TRUE)) add_if_exists(f)
   add_if_exists(file.path(output_dir, "Figure_Failures.csv"))
   for (f in list.files(file.path(output_dir, "Full_Results"), pattern = "\\.csv\\.gz$", full.names = TRUE)) add_if_exists(f)
 
@@ -1328,64 +1399,13 @@ coerce_raw_count_matrix_for_deseq2 <- function(count_mat, context = "count matri
 
 make_rank_matrix_for_track <- function(count_matrix, coldata, track_key) {
   track_key <- match.arg(track_key, EVS_TRACKS_ALL)
-
-  if (track_key == "cpm_evs") {
-    x <- as.matrix(count_matrix); storage.mode(x) <- "numeric"
-    return(list(rank_matrix = as.data.frame(sweep(x, 2, pmax(colSums(x), 1), "/") * 1e6),
-                preprocessing_label = "Counts per million (library-size scaling) prior to EVS"))
-  }
-
-  if (track_key == "pearson_evs") {
-    # Analytic NB Pearson residuals (Lause et al. 2021): mu_ij = n_i * n_j / n, theta = 100.
-    # Not clipped: with 10 samples the usual sqrt(N) clip would truncate real signal.
-    x <- as.matrix(count_matrix); storage.mode(x) <- "numeric"
-    mu <- outer(rowSums(x), colSums(x)) / sum(x)
-    r <- (x - mu) / sqrt(mu + mu^2 / 100)
-    r[!is.finite(r)] <- 0
-    dimnames(r) <- dimnames(x)
-    return(list(rank_matrix = as.data.frame(r),
-                preprocessing_label = "Analytic negative-binomial Pearson residuals (theta = 100) prior to EVS"))
-  }
-
-  if (track_key == "vst_evs") {
-    dds_v <- DESeq2::DESeqDataSetFromMatrix(
-      countData = coerce_raw_count_matrix_for_deseq2(count_matrix, context = "VSTEVS pre-split full comparison matrix"),
-      colData = coldata, design = make_design_formula(coldata))
-    v <- tryCatch(DESeq2::vst(dds_v, blind = TRUE),
-                  error = function(e) DESeq2::varianceStabilizingTransformation(dds_v, blind = TRUE))
-    vm <- SummarizedExperiment::assay(v)
-    return(list(rank_matrix = as.data.frame(vm),
-                preprocessing_label = "DESeq2 variance-stabilizing transformation (blind) prior to EVS"))
-  }
-
-  if (track_key == "raw_evs") {
-    return(
-      list(
-        rank_matrix = as.data.frame(count_matrix),
-        preprocessing_label = "Raw counts prior to EVS; PCA is performed directly on raw counts"
-      )
-    )
-  }
-
-  dds_init <- DESeq2::DESeqDataSetFromMatrix(
-    countData = coerce_raw_count_matrix_for_deseq2(
-      count_matrix,
-      context = "NormEVS pre-split full comparison matrix"
-    ),
-    colData = coldata,
-    design = make_design_formula(coldata)
-  )
-
-  dds_init <- DESeq2::estimateSizeFactors(dds_init)
-
-  norm_counts <- as.data.frame(
-    DESeq2::counts(dds_init, normalized = TRUE)
-  )
-
-  list(
-    rank_matrix = norm_counts,
-    preprocessing_label = "Median-of-ratios normalized counts prior to EVS; PCA is performed directly on normalized counts"
-  )
+  dds_v <- DESeq2::DESeqDataSetFromMatrix(
+    countData = coerce_raw_count_matrix_for_deseq2(count_matrix, context = "VSTEVS pre-split full comparison matrix"),
+    colData = coldata, design = make_design_formula(coldata))
+  v <- tryCatch(DESeq2::vst(dds_v, blind = TRUE),
+                error = function(e) DESeq2::varianceStabilizingTransformation(dds_v, blind = TRUE))
+  list(rank_matrix = as.data.frame(SummarizedExperiment::assay(v)),
+       preprocessing_label = "DESeq2 variance-stabilizing transformation (blind) prior to EVS")
 }
 
 compute_pc1_loading_table <- function(value_df, sample_names, top_n = top_n_target, preprocessing_label = "Normalized prior to EVS") {
@@ -1446,32 +1466,62 @@ compute_pc1_loading_table <- function(value_df, sample_names, top_n = top_n_targ
 # Power-trend fit and gamma deviance used only to choose the trend-based k.
 # Same fitting rule as fit_power_trend(); the deviance is evaluated on all
 # usable PASs of the set.
-power_trend_deviance <- function(bm, ge) {
-  if (length(ge) < 100L) return(NA_real_)
-  dev <- function(p, x, y) {
-    f <- exp(p[1]) + exp(p[2]) * x^(-exp(p[3]))
-    sum(y / f - log(y / f) - 1)
-  }
+power_trend_dev_fun <- function(p, x, y) {
+  f <- exp(p[1]) + exp(p[2]) * x^(-exp(p[3]))
+  sum(y / f - log(y / f) - 1)
+}
+
+# Fitted power-trend parameters (log scale), or NULL if the fit fails.
+power_trend_params <- function(bm, ge) {
+  if (length(ge) < 100L) return(NULL)
   p    <- c(log(0.1), log(1), log(1))
   keep <- rep(TRUE, length(ge))
   for (it in 1:20) {
-    opt <- tryCatch(stats::optim(p, dev, x = bm[keep], y = ge[keep],
+    opt <- tryCatch(stats::optim(p, power_trend_dev_fun, x = bm[keep], y = ge[keep],
                                  method = "Nelder-Mead", control = list(maxit = 5000)), error = function(e) NULL)
-    if (is.null(opt) || !all(is.finite(opt$par))) return(NA_real_)
+    if (is.null(opt) || !all(is.finite(opt$par))) return(NULL)
     p_new <- opt$par
     f     <- exp(p_new[1]) + exp(p_new[2]) * bm^(-exp(p_new[3]))
     keep  <- is.finite(f) & ge / f > 1e-4 & ge / f < 15
-    if (sum(keep) < 100L) return(NA_real_)
+    if (sum(keep) < 100L) return(NULL)
     done  <- sum((p_new - p)^2) < 1e-6
     p <- p_new
     if (done) break
   }
-  d <- dev(p, bm, ge)
+  p
+}
+
+power_trend_deviance <- function(bm, ge) {
+  p <- power_trend_params(bm, ge)
+  if (is.null(p)) return(NA_real_)
+  d <- power_trend_dev_fun(p, bm, ge)
   if (is.finite(d)) d else NA_real_
 }
 
-evs_cutoff_k <- function(count_matrix, coldata, track_key = "normalized_evs") {
-  if (!identical(EVS_K_METHOD, "trend")) return(top_n_target)
+# Pareto knee, the regime-method rule: keep the Pareto front of (cost, good)
+# (lowest cost first; for equal cost the most good, then the largest k; only
+# points that raise good), rescale both axes to 0-1, take the point farthest
+# from the straight line joining the first and last front points; ties go to
+# the most good, then the least cost, then the largest k.
+pareto_knee <- function(k, good, cost) {
+  d <- data.frame(k = k, good = good, cost = cost)
+  d <- d[order(d$cost, -d$good, -d$k), , drop = FALSE]
+  d <- d[!duplicated(d$cost), , drop = FALSE]
+  prev_best <- c(-Inf, cummax(d$good)[-nrow(d)])
+  fr <- d[d$good > prev_best, , drop = FALSE]
+  fr <- fr[order(fr$cost, fr$good, fr$k), , drop = FALSE]
+  if (nrow(fr) < 3L || diff(range(fr$good)) == 0 || diff(range(fr$cost)) == 0) return(NA_integer_)
+  gn <- (fr$good - min(fr$good)) / diff(range(fr$good))
+  cn <- (fr$cost - min(fr$cost)) / diff(range(fr$cost))
+  x1 <- cn[1]; y1 <- gn[1]; x2 <- cn[length(cn)]; y2 <- gn[length(gn)]
+  dist <- abs((y2 - y1) * cn - (x2 - x1) * gn + x2 * y1 - y2 * x1) / sqrt((y2 - y1)^2 + (x2 - x1)^2)
+  cand <- fr[abs(dist - max(dist)) < 1e-12, , drop = FALSE]
+  cand <- cand[order(-cand$good, cand$cost, -cand$k), , drop = FALSE]
+  as.integer(cand$k[1])
+}
+
+evs_cutoff_k <- function(count_matrix, coldata, track_key = "vst_evs") {
+  if (!EVS_K_METHOD %in% c("trend", "pareto")) return(top_n_target)
   key <- paste(track_key, paste(colnames(count_matrix), collapse = "|"))
   if (!is.null(evs_k_cache[[key]])) return(evs_k_cache[[key]])
   cmp_label <- paste(unique(sub("_[0-9]+$", "", colnames(count_matrix))), collapse = "_vs_")
@@ -1489,12 +1539,8 @@ evs_cutoff_k <- function(count_matrix, coldata, track_key = "normalized_evs") {
   dds <- DESeq2::estimateDispersionsGeneEst(dds)
   bm <- S4Vectors::mcols(dds)$baseMean
   ge <- S4Vectors::mcols(dds)$dispGeneEst
-  norm <- if (identical(track_key, "normalized_evs")) {
-    DESeq2::counts(dds, normalized = TRUE)
-  } else {                                           # this track's own ranking matrix, on the same PASs
-    rm <- as.matrix(make_rank_matrix_for_track(count_matrix, coldata, track_key)$rank_matrix)
-    rm[rownames(dds), colnames(dds), drop = FALSE]
-  }
+  rm <- as.matrix(make_rank_matrix_for_track(count_matrix, coldata, track_key)$rank_matrix)   # the VST ranking matrix
+  norm <- rm[rownames(dds), colnames(dds), drop = FALSE]
 
   # The track's ranking: |PC1 loading| within each condition, as in compute_pc1_loading_table().
   cond_rank <- function(ids) {
@@ -1508,7 +1554,7 @@ evs_cutoff_k <- function(count_matrix, coldata, track_key = "normalized_evs") {
   d_all <- power_trend_deviance(bm[use], ge[use])
   min_set <- 500L                                   # each side needs enough PASs for a stable trend
   score <- function(k) {
-    le <- (r_trt <= k | r_untrt <= k)[use]
+    le <- evs_le_mask(r_trt, r_untrt, k, nrow(norm))[use]
     if (sum(le) < min_set || sum(!le) < min_set) return(NA_real_)
     s <- d_all - power_trend_deviance(bm[use][le], ge[use][le]) - power_trend_deviance(bm[use][!le], ge[use][!le])
     if (is.finite(s)) s else NA_real_
@@ -1528,13 +1574,35 @@ evs_cutoff_k <- function(count_matrix, coldata, track_key = "normalized_evs") {
   best <- run_grid(seq(max(1L, best - 25L), min(k_max, best + 25L), by = 1L))
   scan <- scan[order(scan$k), ]
   message("[", label, "] Trend-chosen EVS k* = ", best, " (score ", signif(max(scan$score, na.rm = TRUE), 6), ")")
+  k_peak <- best
+
+  if (identical(EVS_K_METHOD, "pareto")) {
+    # Trends at the peak; each usable PAS is good (delta > 0) or cost (delta < 0).
+    le_pk <- evs_le_mask(r_trt, r_untrt, k_peak, nrow(norm))[use]
+    pL <- power_trend_params(bm[use][le_pk], ge[use][le_pk]); pR <- power_trend_params(bm[use][!le_pk], ge[use][!le_pk])
+    if (is.null(pL) || is.null(pR)) stop("[", label, "] trend fit at the peak failed; cannot build the Pareto front.")
+    trend_at <- function(p, x) exp(p[1]) + exp(p[2]) * x^(-exp(p[3]))
+    gdev <- function(y, f) y / f - log(y / f) - 1
+    delta <- gdev(ge[use], trend_at(pR, bm[use])) - gdev(ge[use], trend_at(pL, bm[use]))
+    entry <- evs_entry_rank(r_trt, r_untrt, nrow(norm))[use]   # k at which the PAS enters the Leading Edge
+    ks <- seq_len(k_max)
+    good <- cumsum(tabulate(entry[is.finite(delta) & delta > 0 & entry <= k_max], nbins = k_max))
+    cost <- cumsum(tabulate(entry[is.finite(delta) & delta < 0 & entry <= k_max], nbins = k_max))
+    knee <- pareto_knee(ks, good, cost)
+    if (is.na(knee)) stop("[", label, "] Pareto front is degenerate; cannot choose k.")
+    best <- knee
+    message("[", label, "] Pareto-knee EVS k* = ", best, " (trend peak ", k_peak, "; good ", good[best], ", cost ", cost[best], ")")
+    utils::write.csv(data.frame(Comparison = label, k = ks, good = good, cost = cost),
+                     file.path(summary_table_dir, paste0("Table_EVS_Pareto_Front_", label, ".csv")), row.names = FALSE)
+  }
 
   utils::write.csv(cbind(Comparison = label, scan),
                    file.path(summary_table_dir, paste0("Table_EVS_Trend_K_Scan_", label, ".csv")), row.names = FALSE)
   k_tab <- file.path(summary_table_dir, "Table_EVS_Trend_K.csv")
   utils::write.csv(rbind(if (file.exists(k_tab)) utils::read.csv(k_tab) else NULL,
-                         data.frame(Comparison = cmp_label, Track = track_lab, k_star = best, Score = max(scan$score, na.rm = TRUE),
-                                    Leading_Edge = sum(r_trt <= best | r_untrt <= best), PAS = nrow(norm))),
+                         data.frame(Comparison = cmp_label, Track = track_lab, Method = EVS_K_METHOD, k_star = best, k_peak = k_peak,
+                                    Score_at_k_star = if (best %in% scan$k) scan$score[match(best, scan$k)] else score(best), Score_max = max(scan$score, na.rm = TRUE),
+                                    Shape = EVS_SHAPE, Leading_Edge = sum(evs_le_mask(r_trt, r_untrt, best, nrow(norm))), PAS = nrow(norm))),
                    k_tab, row.names = FALSE)
   evs_k_cache[[key]] <<- best
   best
@@ -1544,11 +1612,9 @@ build_eigenvector_split <- function(count_matrix, coldata, track_key) {
   track_key <- match.arg(track_key, EVS_TRACKS_ALL)
   evs_k <- evs_cutoff_k(count_matrix, coldata, track_key)   # trend mode: each track's own k from its own ranking
 
-  # The EVS matrix is used only to choose feature IDs. The normalized track
-  # follows the supplied workflow: median-of-ratios normalization of the full
-  # RT/ZT comparison matrix, followed by condition-specific PCA/PC1 eigenvectors.
-  # RawEVS repeats the same PCA/ranking rule without pre-split normalization.
-  # Downstream DESeq2 always receives the corresponding raw-count subset.
+  # The EVS matrix (VST of the full RT/ZT comparison) is used only to choose
+  # feature IDs, via condition-specific PCA/PC1 eigenvectors. Downstream DESeq2
+  # always receives the corresponding raw-count subset.
   raw_count_matrix <- coerce_raw_count_matrix_for_deseq2(
     count_matrix,
     context = paste0(track_key, " full comparison matrix before EVS")
@@ -1597,12 +1663,25 @@ build_eigenvector_split <- function(count_matrix, coldata, track_key) {
     stop("EVS failed to select exactly the top ", evs_k, " PAS features per condition.")
   }
 
-  # Supplied Figure 1 / Figure 1B classification.
-  joint_ids <- intersect(trt_high, untrt_high)
-  disjoint_trt_ids <- setdiff(trt_high, untrt_high)
-  disjoint_untrt_ids <- setdiff(untrt_high, trt_high)
-
-  leading_edge_ids <- union(trt_high, untrt_high)
+  if (identical(EVS_SHAPE, "square")) {
+    # Supplied Figure 1 / Figure 1B classification.
+    joint_ids <- intersect(trt_high, untrt_high)
+    disjoint_trt_ids <- setdiff(trt_high, untrt_high)
+    disjoint_untrt_ids <- setdiff(untrt_high, trt_high)
+    leading_edge_ids <- union(trt_high, untrt_high)
+  } else {
+    # Circle: combined rank score against the radius through the k cuts.
+    all_ids <- rownames(raw_count_matrix); n_all <- length(all_ids)
+    r_t <- fit_trt$loading_table$rank[match(all_ids, fit_trt$loading_table$feature_id)]
+    r_u <- fit_untrt$loading_table$rank[match(all_ids, fit_untrt$loading_table$feature_id)]
+    z_t <- evs_rank_z(r_t, n_all); z_u <- evs_rank_z(r_u, n_all); R_k <- evs_rank_z(evs_k, n_all)
+    in_le <- sqrt(z_t^2 + z_u^2) >= R_k
+    is_joint <- in_le & z_t >= R_k / sqrt(2) & z_u >= R_k / sqrt(2)
+    joint_ids <- all_ids[is_joint]
+    disjoint_trt_ids <- all_ids[in_le & !is_joint & z_t >= z_u]
+    disjoint_untrt_ids <- all_ids[in_le & !is_joint & z_t < z_u]
+    leading_edge_ids <- all_ids[in_le]
+  }
   remainder_ids <- setdiff(rownames(raw_count_matrix), leading_edge_ids)
 
   if (length(leading_edge_ids) == 0L) {
@@ -1615,6 +1694,7 @@ build_eigenvector_split <- function(count_matrix, coldata, track_key) {
 
   list(
     track_key = track_key,
+    shape = EVS_SHAPE,
     preprocessing_label = preprocessing_label,
     rank_matrix = rank_matrix,
     fit_trt = fit_trt,
@@ -2368,10 +2448,9 @@ plot_final_volcano <- function(df, dataset_name, short_title = NULL, label_genes
 #   Regions: Remainder (inside c1), Divergence (inside c2 in both conditions,
 #   not Remainder), Leading Edge regime outside c2 (joint / disjoint).
 # Outputs: Combined_Figures/EVS_c1_c2/*.png (in the figures ZIP),
-#   Summary_Tables/Table_EVS_c1_c2_*.csv, EVS_c1_c2_3D/*.html (if rgl, misc3d
-#   and htmlwidgets are installed). Off with SEQUENCE_C1C2_FIGURES=0.
+#   Summary_Tables/Table_EVS_c1_c2_*.csv. Used only by the trend and pareto k methods;
+#   the fixed5000 method is a plain fixed cutoff and never runs any c1/c2 step.
 # =============================================================================
-C1C2_FIGURES <- !identical(Sys.getenv("SEQUENCE_C1C2_FIGURES", unset = "1"), "0")
 C2_THETA <- suppressWarnings(as.numeric(Sys.getenv("SEQUENCE_C2_THETA", unset = "")))
 c1c2_summary_rows <- list()
 figure_failures <- list()   # figure steps that failed; reported at the end of the run
@@ -2404,29 +2483,56 @@ c1c2_three_segments <- function(f, n_grid = 400L, min_len = 50L) {
   as.integer(best[2])
 }
 
-c1c2_ensure_pkgs <- function(pkgs) {
-  # Installs missing CRAN packages once (same approach as babelgene below); returns TRUE if all load.
-  miss <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]
-  if (length(miss)) suppressWarnings(try(utils::install.packages(miss, repos = "https://cloud.r-project.org", quiet = TRUE), silent = TRUE))
-  all(vapply(pkgs, requireNamespace, logical(1), quietly = TRUE))
-}
-
-c1c2_envelope <- function(M, nb = 40L) {
-  L <- apply(abs(M), 2, stats::quantile, 0.999) * 1.1
-  br <- lapply(L, function(l) seq(-l, l, length.out = nb + 1))
-  idx <- sapply(1:3, function(j) findInterval(M[, j], br[[j]], all.inside = TRUE))
-  vol <- array(0, c(nb, nb, nb)); vol[idx] <- 1
-  kern <- c(1, 2, 3, 2, 1) / 9
-  sm1 <- function(v) { r <- stats::filter(v, kern, sides = 2); r[is.na(r)] <- 0; as.numeric(r) }
-  for (j in 1:nb) for (l in 1:nb) vol[, j, l] <- sm1(vol[, j, l])
-  for (i in 1:nb) for (l in 1:nb) vol[i, , l] <- sm1(vol[i, , l])
-  for (i in 1:nb) for (j in 1:nb) vol[i, j, ] <- sm1(vol[i, j, ])
-  mids <- lapply(br, function(b) (b[-1] + b[-length(b)]) / 2)
-  misc3d::computeContour3d(vol, level = 0.25, x = mids[[1]], y = mids[[2]], z = mids[[3]])
+# Every PAS on the two condition PC1 loadings, coloured only by its EVS class
+# (joint, disjoint treatment, disjoint control, Remainder); no boundaries drawn.
+# Left: raw loadings. Right: the same sites on the rank scale. Made for every
+# k method and shape, one figure per comparison and track.
+evs_sites_figure <- function(comparison_name, track_key, evs) {
+  track <- unname(track_short[track_key]); k <- as.integer(evs$fit_trt$top_n_used)
+  ids <- rownames(evs$raw_dataset); n <- length(ids)
+  lt <- evs$fit_trt$loading_table; lu <- evs$fit_untrt$loading_table
+  r_t <- lt$rank[match(ids, lt$feature_id)]; r_u <- lu$rank[match(ids, lu$feature_id)]
+  l_t <- as.numeric(evs$fit_trt$pca_fit$rotation[ids, 1]); l_u <- as.numeric(evs$fit_untrt$pca_fit$rotation[ids, 1])
+  if (stats::cor(l_t, l_u) < 0) l_u <- -l_u                            # align the two PC1 signs (display only)
+  cls <- ifelse(ids %in% evs$joint_ids, "Joint",
+         ifelse(ids %in% evs$disjoint_trt_ids, "Disjoint (treatment)",
+         ifelse(ids %in% evs$disjoint_untrt_ids, "Disjoint (control)", "Remainder")))
+  lev <- c("Remainder", "Disjoint (treatment)", "Disjoint (control)", "Joint")
+  COL <- c("Remainder" = "#C9C9C9", "Disjoint (treatment)" = "#2E6BBF", "Disjoint (control)" = "#E08A1E", "Joint" = "#5B3A8C")
+  n_by <- table(factor(cls, levels = lev))
+  lab <- paste0(lev, " (", format(as.integer(n_by), big.mark = ","), ")")
+  d <- data.frame(raw_t = l_t, raw_u = l_u,
+                  rk_t = sign(l_t) * evs_rank_z(r_t, n), rk_u = sign(l_u) * evs_rank_z(r_u, n),
+                  cls = factor(cls, levels = lev))
+  d <- d[order(d$cls), ]                                                  # Remainder drawn first
+  lim_raw <- stats::quantile(abs(c(l_t, l_u)), 0.999); lim_rk <- 3.8
+  one <- function(x, y, lim, ttl, xl, yl, legend) {
+    ggplot2::ggplot(d, ggplot2::aes(.data[[x]], .data[[y]], colour = cls)) +
+      ggplot2::geom_hline(yintercept = 0, colour = "#EEEEEE") + ggplot2::geom_vline(xintercept = 0, colour = "#EEEEEE") +
+      ggplot2::geom_point(size = 0.45, alpha = 0.8, stroke = 0) +
+      ggplot2::scale_colour_manual(values = COL, breaks = lev, labels = lab, name = NULL, drop = FALSE) +
+      ggplot2::coord_equal(xlim = c(-lim, lim), ylim = c(-lim, lim)) +
+      ggplot2::labs(title = ttl, x = xl, y = yl) +
+      ggplot2::guides(colour = ggplot2::guide_legend(override.aes = list(size = 3, alpha = 1))) +
+      ggplot2::theme_classic(base_size = 11) +
+      ggplot2::theme(plot.title = ggplot2::element_text(face = "bold"),
+                     legend.position = if (legend) c(0.02, 0.98) else "none", legend.justification = c(0, 1),
+                     legend.background = ggplot2::element_rect(fill = grDevices::adjustcolor("white", 0.85), colour = NA))
+  }
+  p_raw <- one("raw_t", "raw_u", lim_raw, "Raw PC1 loadings", "Treatment PC1 loading", "Control PC1 loading", FALSE)
+  p_rk <- one("rk_t", "rk_u", lim_rk, "Same sites on the rank scale", "Treatment PC1 loading (rank scale)",
+              "Control PC1 loading (rank scale)", TRUE)
+  g <- gridExtra::arrangeGrob(p_raw, p_rk, ncol = 2,
+         top = grid::textGrob(sprintf("%s %s, k = %s (%s): every PAS coloured by its EVS class", comparison_name, track,
+                                      format(k, big.mark = ","), EVS_SHAPE),
+                              x = 0.01, hjust = 0, gp = grid::gpar(fontface = "bold", fontsize = 13)))
+  fig_dir <- file.path(paper_fig_dir, "EVS_sites"); dir.create(fig_dir, recursive = TRUE, showWarnings = FALSE)
+  ggplot2::ggsave(file.path(fig_dir, paste0("Figure_EVS_Sites_", comparison_name, "_", track, ".png")), g,
+                  width = 14, height = 7.4, dpi = 300, bg = "white")
+  invisible(TRUE)
 }
 
 evs_c1_c2_figures <- function(comparison_name, track_key, evs, coldata) {
-  if (!C1C2_FIGURES) return(invisible(NULL))
   track <- unname(track_short[track_key]); k <- as.integer(evs$fit_trt$top_n_used)
   ids <- rownames(evs$raw_dataset)
   rk <- function(fit) { lt <- fit$loading_table; as.integer(lt$rank[match(ids, lt$feature_id)]) }
@@ -2436,7 +2542,9 @@ evs_c1_c2_figures <- function(comparison_name, track_key, evs, coldata) {
   dds <- DESeq2::estimateSizeFactors(dds); dds <- suppressMessages(DESeq2::estimateDispersionsGeneEst(dds))
   bm <- S4Vectors::mcols(dds)$baseMean; ge <- S4Vectors::mcols(dds)$dispGeneEst
   use <- is.finite(ge) & ge >= 1e-6 & is.finite(bm) & bm > 0
-  le <- r_trt <= k | r_untrt <= k
+  n_ids <- length(ids); z_t <- evs_rank_z(r_trt, n_ids); z_u <- evs_rank_z(r_untrt, n_ids); R_k <- evs_rank_z(k, n_ids)
+  circ <- identical(EVS_SHAPE, "circle"); score <- sqrt(z_t^2 + z_u^2)
+  le <- evs_le_mask(r_trt, r_untrt, k, n_ids)
   fL <- c1c2_power_fit(bm[use & le], ge[use & le]); fR <- c1c2_power_fit(bm[use & !le], ge[use & !le])
   sdv <- function(y, f) y / f - log(y / f) - 1
   fits_le <- as.numeric(use & (sdv(ge, fR(bm)) - sdv(ge, fL(bm)) > 0)); fits_le[is.na(fits_le)] <- 0
@@ -2447,8 +2555,17 @@ evs_c1_c2_figures <- function(comparison_name, track_key, evs, coldata) {
       if (is.na(i)) length(f) else as.integer(i)
     } else c1c2_three_segments(f)
   }
-  c2_trt <- min(c2_for(r_trt), k); c2_untrt <- min(c2_for(r_untrt), k)   # c2 must lie outside c1
-  rem <- r_trt > k & r_untrt > k; in2 <- r_trt > c2_trt & r_untrt > c2_untrt; joint <- r_trt <= k & r_untrt <= k
+  if (!circ) {
+    c2_trt <- min(c2_for(r_trt), k); c2_untrt <- min(c2_for(r_untrt), k)   # c2 must lie outside c1
+    rem <- r_trt > k & r_untrt > k; in2 <- r_trt > c2_trt & r_untrt > c2_untrt; joint <- r_trt <= k & r_untrt <= k
+    R2 <- NA_real_
+  } else {
+    # Circle: one c2 for both conditions, along the combined score (largest first).
+    n_le <- sum(le); c2_pos <- min(c2_for(-score), n_le)                 # c2 must lie outside c1
+    R2 <- max(sort(score, decreasing = TRUE)[max(1L, c2_pos)], R_k)
+    c2_trt <- c2_untrt <- c2_pos
+    rem <- !le; in2 <- score < R2; joint <- le & z_t >= R_k / sqrt(2) & z_u >= R_k / sqrt(2)
+  }
   region <- ifelse(rem, "Remainder", ifelse(in2, "Divergence",
                    ifelse(joint, "Leading Edge regime, joint", "Leading Edge regime, disjoint")))
   Z <- as.matrix(evs$rank_matrix[ids, colnames(evs$raw_dataset), drop = FALSE]); Z <- Z - rowMeans(Z)
@@ -2466,7 +2583,8 @@ evs_c1_c2_figures <- function(comparison_name, track_key, evs, coldata) {
   out <- data.frame(Comparison = comparison_name, Track = track, PAS = ids, P, rank_trt = r_trt, rank_untrt = r_untrt,
                     region = region, fits_LE_trend = fits_le, stringsAsFactors = FALSE)
   save_csv(out, file.path(summary_table_dir, paste0("Table_EVS_c1_c2_Sites_", comparison_name, "_", track, ".csv")))
-  row <- data.frame(Comparison = comparison_name, Track = track, k = k, c2_trt = c2_trt, c2_untrt = c2_untrt,
+  row <- data.frame(Comparison = comparison_name, Track = track, Shape = EVS_SHAPE, k = k, c2_trt = c2_trt, c2_untrt = c2_untrt,
+                    c1_radius = if (circ) R_k else NA_real_, c2_radius = R2,
                     Remainder = sum(region == "Remainder"), Divergence = sum(region == "Divergence"),
                     LE_regime_joint = sum(region == "Leading Edge regime, joint"),
                     LE_regime_disjoint = sum(region == "Leading Edge regime, disjoint"), PC1_share_trt = pc_share(evs$fit_trt),
@@ -2481,18 +2599,21 @@ evs_c1_c2_figures <- function(comparison_name, track_key, evs, coldata) {
     x <- range(P$recovery[m]); y <- range(P$control[m])               # tight box (raw-count loadings can be one-signed)
     data.frame(x = x[c(1, 2, 2, 1, 1)], y = y[c(1, 1, 2, 2, 1)])
   }
+  ring <- function(R) { th <- seq(0, 2 * pi, length.out = 361); data.frame(x = R * cos(th), y = R * sin(th)) }   # circle shape: exact boundary
   lim <- c(stats::quantile(abs(P$recovery), 0.998), stats::quantile(abs(P$control), 0.998))
   n_by <- table(factor(region, levels = names(COL)))
   ord <- order(match(region, names(COL)))
   p2 <- ggplot2::ggplot(out[ord, ], ggplot2::aes(recovery, control, colour = region)) +
     ggplot2::geom_point(size = 0.35, alpha = 0.55, stroke = 0) +
-    ggplot2::geom_path(data = box(in2), ggplot2::aes(x, y), inherit.aes = FALSE, colour = "#F39C12", linewidth = 1.3) +
-    ggplot2::geom_path(data = box(rem), ggplot2::aes(x, y), inherit.aes = FALSE, colour = "#2E6BBF", linewidth = 1.3) +
+    ggplot2::geom_path(data = if (circ) ring(R2) else box(in2), ggplot2::aes(x, y), inherit.aes = FALSE, colour = "#F39C12", linewidth = 1.3) +
+    ggplot2::geom_path(data = if (circ) ring(R_k) else box(rem), ggplot2::aes(x, y), inherit.aes = FALSE, colour = "#2E6BBF", linewidth = 1.3) +
     ggplot2::scale_colour_manual(values = COL, breaks = names(COL), name = NULL,
       labels = paste0(names(COL), " (", format(as.integer(n_by), big.mark = ","), ")")) +
     ggplot2::coord_equal(xlim = c(-lim[1], lim[1]), ylim = c(-lim[2], lim[2])) +
     ggplot2::labs(title = sprintf("%s %s: c1 (blue) and c2 (orange), k = %s", comparison_name, track, format(k, big.mark = ",")),
-                  subtitle = sprintf("c2 = %s (treatment) / %s (control). PC1 = %.0f%% / %.0f%% of variance.",
+                  subtitle = if (circ) sprintf("Circle. c1 radius %.2f, c2 radius %.2f (%s PASs outside c2). PC1 = %.0f%% / %.0f%% of variance.",
+                                               R_k, R2, format(sum(score >= R2), big.mark = ","), 100 * pc_share(evs$fit_trt), 100 * pc_share(evs$fit_untrt))
+                             else sprintf("c2 = %s (treatment) / %s (control). PC1 = %.0f%% / %.0f%% of variance.",
                                      format(c2_trt, big.mark = ","), format(c2_untrt, big.mark = ","),
                                      100 * pc_share(evs$fit_trt), 100 * pc_share(evs$fit_untrt)),
                   x = "Treatment-condition PC1 loading (rank-normal scale)", y = "Control-condition PC1 loading (rank-normal scale)") +
@@ -2502,88 +2623,7 @@ evs_c1_c2_figures <- function(comparison_name, track_key, evs, coldata) {
   ggplot2::ggsave(file.path(fig_dir, paste0("Figure_EVS_c1_c2_", comparison_name, "_", track, ".png")), p2,
                   width = 7.5, height = 8.2, dpi = 300, bg = "white")
 
-  # ---- 3D: c1 (blue, solid) inside c2 (orange, front half cut away), with the sites outside c1 ----
-  if (c1c2_ensure_pkgs(c("misc3d", "plot3D"))) {
-    M <- as.matrix(P[, c("treatment", "recovery", "control")])
-    env <- function(m) if (sum(m) >= 50L) c1c2_envelope(M[m, , drop = FALSE]) else NULL   # too few PASs: no surface
-    t1 <- env(rem); t2 <- env(in2)
-
-    # Static PNG (goes into the figure ZIP)
-    tryCatch({
-      shade <- function(tri) {                       # simple two-sided Lambert shading per triangle
-        a <- tri[c(TRUE, FALSE, FALSE), , drop = FALSE]; b <- tri[c(FALSE, TRUE, FALSE), , drop = FALSE]
-        cc <- tri[c(FALSE, FALSE, TRUE), , drop = FALSE]
-        u <- b - a; v <- cc - a
-        nrm <- cbind(u[, 2] * v[, 3] - u[, 3] * v[, 2], u[, 3] * v[, 1] - u[, 1] * v[, 3], u[, 1] * v[, 2] - u[, 2] * v[, 1])
-        nrm <- nrm / pmax(sqrt(rowSums(nrm^2)), 1e-12)
-        abs(drop(nrm %*% (c(1, -1, 1.5) / sqrt(4.25))))
-      }
-      lims <- lapply(1:3, function(j) c(-1, 1) * stats::quantile(abs(M[, j]), 0.998))
-      png(file.path(fig_dir, paste0("Figure_EVS_c1_c2_3D_", comparison_name, "_", track, ".png")),
-          width = 2600, height = 2400, res = 300, bg = "white")
-      first <- TRUE
-      box_args <- list(xlim = lims[[1]], ylim = lims[[2]], zlim = lims[[3]], theta = 35, phi = 18,
-                       bty = "g", ticktype = "detailed", cex.axis = 0.6,
-                       xlab = "Treatment difference", ylab = "Treatment PC1 loading", zlab = "Control PC1 loading")
-      draw <- function(fun, args) {                  # the first layer sets up the box; later layers are added
-        args <- c(args, list(colkey = FALSE, plot = FALSE, add = !first))
-        if (first) args <- c(args, box_args)
-        do.call(fun, args); first <<- FALSE
-      }
-      tri_layer <- function(tri, dark, light, alpha) {
-        if (is.null(tri) || !nrow(tri)) return(invisible())
-        draw(plot3D::triangle3D, list(tri = tri, colvar = shade(tri), border = NA,
-             col = grDevices::adjustcolor(grDevices::colorRampPalette(c(dark, light))(40), alpha)))
-      }
-      cut_front <- function(tri) {                    # remove the half of c2 facing the viewer (treatment difference > 0)
-        if (is.null(tri) || !nrow(tri)) return(tri)
-        keep <- colMeans(matrix(tri[, 1], nrow = 3)) < 0
-        tri[as.vector(rbind(3 * which(keep) - 2, 3 * which(keep) - 1, 3 * which(keep))), , drop = FALSE]
-      }
-      tri_layer(t1, "#1F4E99", "#8EC1FF", 1)
-      tri_layer(cut_front(t2), "#D9860F", "#FFE0A8", 0.6)
-      inside_box <- abs(M[, 1]) <= max(lims[[1]]) & abs(M[, 2]) <= max(lims[[2]]) & abs(M[, 3]) <= max(lims[[3]])
-      for (nm in names(COL)[-1]) {
-        m <- region == nm & inside_box & (nm != "Divergence" | M[, 1] >= 0)   # Divergence shown where c2 is cut open
-        if (any(m)) draw(plot3D::points3D, list(x = M[m, 1], y = M[m, 2], z = M[m, 3], pch = 16, cex = 0.18,
-                                                 col = grDevices::adjustcolor(COL[[nm]], 0.55)))
-      }
-      plot3D::plotdev()
-      graphics::title(sprintf("%s %s: c1 (blue) inside c2 (orange, front cut away), k = %s", comparison_name, track, format(k, big.mark = ",")),
-                      cex.main = 0.9)
-      graphics::legend("bottom", horiz = TRUE, bty = "n", cex = 0.6, pch = c(15, 15, 16, 16, 16),
-                       col = c("#2E6BBF", "#F39C12", COL[-1]), inset = -0.02, xpd = TRUE,
-                       legend = c("c1 (Remainder)", "c2", names(COL)[-1]))
-      grDevices::dev.off()
-    }, error = function(e) {
-      if (grDevices::dev.cur() > 1) grDevices::dev.off()
-      record_figure_failure(paste0("c1/c2 3D PNG ", comparison_name, " ", track), e)
-    })
-
-    # Interactive HTML (optional; not in the ZIP)
-    if (all(vapply(c("rgl", "htmlwidgets"), requireNamespace, logical(1), quietly = TRUE))) {
-      options(rgl.useNULL = TRUE)
-      if (!is.null(t2) && nrow(t2)) {
-        keep <- colMeans(matrix(t2[, 1], nrow = 3)) < 0                    # cut away the front half of c2
-        t2 <- t2[as.vector(rbind(3 * which(keep) - 2, 3 * which(keep) - 1, 3 * which(keep))), , drop = FALSE]
-      }
-      rgl::open3d()
-      if (!is.null(t1) && nrow(t1)) rgl::triangles3d(t1, color = "#2E6BBF", alpha = 0.8)
-      if (!is.null(t2) && nrow(t2)) rgl::triangles3d(t2, color = "#F39C12", alpha = 0.5)
-      for (nm in names(COL)[-1]) {
-        m <- region == nm & (nm != "Divergence" | M[, 1] >= 0)
-        if (any(m)) rgl::points3d(M[m, , drop = FALSE], color = COL[[nm]], size = 2)
-      }
-      rgl::axes3d(); rgl::title3d(xlab = "Treatment difference", ylab = "Treatment PC1 loading", zlab = "Control PC1 loading")
-      d3 <- file.path(output_dir, "EVS_c1_c2_3D"); dir.create(d3, recursive = TRUE, showWarnings = FALSE)
-      htmlwidgets::saveWidget(rgl::rglwidget(width = 900, height = 800),
-                              file.path(normalizePath(d3), paste0("EVS_c1_c2_3D_", comparison_name, "_", track, ".html")),
-                              selfcontained = FALSE)
-      rgl::close3d()
-    }
-  } else record_figure_failure(paste0("c1/c2 3D ", comparison_name, " ", track),
-                               simpleError("packages misc3d and plot3D are not available"))
-  message("[", comparison_name, " ", track, "] c1/c2: k = ", k, ", c2 = ", c2_trt, " / ", c2_untrt,
+  message("[", comparison_name, " ", track, "] c1/c2 (", EVS_SHAPE, "): k = ", k, ", c2 = ", c2_trt, " / ", c2_untrt,
           ", Remainder ", sum(region == "Remainder"), ", Divergence ", sum(region == "Divergence"),
           ", LE regime ", sum(grepl("^Leading Edge", region)))
   invisible(row)
@@ -2615,12 +2655,17 @@ run_one_evs_track <- function(comparison_name, track_key, count_matrix, coldata,
     coldata = coldata
   )
 
-  tryCatch(evs_c1_c2_figures(comparison_name, track_key, evs, coldata),
-           error = function(e) record_figure_failure(paste0("c1/c2 ", comparison_name, " ", unname(track_short[track_key])), e))
+  tryCatch(evs_sites_figure(comparison_name, track_key, evs),
+           error = function(e) record_figure_failure(paste0("EVS sites ", comparison_name, " ", unname(track_short[track_key])), e))
+
+  if (!identical(EVS_K_METHOD, "fixed5000")) {        # c1/c2 belongs to the data-driven k methods only
+    tryCatch(evs_c1_c2_figures(comparison_name, track_key, evs, coldata),
+             error = function(e) record_figure_failure(paste0("c1/c2 ", comparison_name, " ", unname(track_short[track_key])), e))
+  }
 
   # Original is independent of the EVS preprocessing path and is analyzed once.
   analysis_dataset_list <- dataset_list
-  if (!identical(track_key, "normalized_evs")) analysis_dataset_list$raw_dataset <- NULL
+  if (!identical(track_key, ORIGINAL_TRACK)) analysis_dataset_list$raw_dataset <- NULL
 
   analysis_results <- list()
   for (nm in names(analysis_dataset_list)) {
@@ -2687,7 +2732,7 @@ build_support_label <- function(df) {
 
 comparison_analysis_views <- function() {
   data.frame(
-    track_key = c("normalized_evs", rep(EVS_TRACKS, each = 2L)),
+    track_key = c(ORIGINAL_TRACK, rep(EVS_TRACKS, each = 2L)),
     dataset_key = c("raw_dataset", rep(c("leading_edge_dataset", "remainder_dataset"), times = length(EVS_TRACKS))),
     stringsAsFactors = FALSE
   )
@@ -2887,7 +2932,7 @@ write_methods_note <- function() {
     "The analytical unit was the polyadenylation-site (PAS) feature defined by OrigID in the WTTS-Seq raw-count matrix. PASs were retained as separate observations throughout differential testing and gene symbols were retained as annotation. Four comparisons were analyzed: RT0 versus ZT6, RT2 versus ZT8, RT4 versus ZT10, and RT8 versus ZT14. Within each pairwise comparison, PASs with zero counts across every treatment and control sample were removed before EVS and differential-expression analysis; all remaining nonzero PASs were retained.",
     "",
     "## Eigenvector splitting",
-    sprintf("Each EVS track ranked PASs from a different matrix: NormEVS used DESeq2 median-of-ratios normalized counts, RawEVS raw counts, VSTEVS the DESeq2 variance-stabilizing transformation (blind), CPMEVS counts per million, and PearsonEVS analytic negative-binomial Pearson residuals (theta = 100). In trend mode each track chose its own k from its own ranking. Within each condition, prcomp was applied to the transposed feature-by-sample matrix with centering and without scaling. PASs were ranked by absolute PC1 loading, and the %s highest-loading PASs were selected independently from the RT and ZT condition eigenvectors.", if (identical(EVS_K_METHOD, "trend")) "k* (chosen per comparison by the dispersion-trend fit; Table_EVS_Trend_K.csv)" else format(top_n_target)),
+    sprintf("PASs were ranked on the DESeq2 variance-stabilizing transformation (blind) of the full comparison matrix. In trend and pareto modes k was chosen from this ranking (pareto: the knee of the cumulative good-versus-cost Pareto front, where good and cost PASs fit the Leading Edge or Remainder dispersion trend better at the trend peak). Within each condition, prcomp was applied to the transposed feature-by-sample matrix with centering and without scaling. PASs were ranked by absolute PC1 loading, and the %s highest-loading PASs were selected independently from the RT and ZT condition eigenvectors.", if (EVS_K_METHOD %in% c("trend", "pareto")) paste0("k* (chosen per comparison and track by the ", EVS_K_METHOD, " method; Table_EVS_Trend_K.csv)") else format(top_n_target)),
     paste0("PASs present in both condition-specific top-loading sets were classified as Joint; PASs present in only one set were classified as Disjoint for that condition. Joint plus both Disjoint sets formed the Leading Edge, and all other PASs formed the Remainder. EVS defined PAS membership only. Downstream DESeq2 analyses received the corresponding raw-count subset and estimated normalization and dispersion parameters within that analysis view. The reported views were ", paste(analysis_view_levels, collapse = ", "), "."),
     "",
     "## DESeq2 model and log2 fold-change shrinkage",
@@ -2910,7 +2955,7 @@ write_methods_note <- function() {
     "Overlap was the number of unique HBFSS-significant PASs that also satisfied at least one DESeq2 criterion (Standard, Strong, or Weak-CNH). Overlap was a comparison quantity, not a separate significance test. Because final Weak required HBFSS, every final Weak PAS contributed to the overlap set.",
     "",
     "## PCA comparison after eigenvector splitting",
-    "PCA comparison figures used the same matrices that defined EVS: full-comparison median-of-ratios normalized counts for NormEVS and raw counts for RawEVS. No additional log transformation or post-split re-normalization was applied. Original, Leading Edge, and Remainder were compared within the same preprocessing scale. For each view, the full PCA eigenspectrum was used to calculate the percentage of total variance explained by PC1 and PC2. PC1 eigenvalue retention was calculated as the first eigenvalue of the view divided by the first eigenvalue of the corresponding Original matrix. Original-PC1 loading energy captured by a feature subset was calculated as the sum of squared Original PC1 loadings for that subset divided by the sum of squared Original PC1 loadings for all PASs. Leading Edge and Remainder loading-energy fractions were required to sum to 100%. Treatment-control separation was summarized in the PC1-PC2 plane as centroid distance divided by pooled within-group root-mean-square distance. PCA panels reported PAS count, PC1 explained variance, PC1 eigenvalue retention, Original-PC1 loading-energy fraction, and the separation ratio.",
+    "PCA comparison figures used the same matrix that defined EVS: the full-comparison variance-stabilized matrix. No additional log transformation or post-split re-normalization was applied. Original, Leading Edge, and Remainder were compared within the same preprocessing scale. For each view, the full PCA eigenspectrum was used to calculate the percentage of total variance explained by PC1 and PC2. PC1 eigenvalue retention was calculated as the first eigenvalue of the view divided by the first eigenvalue of the corresponding Original matrix. Original-PC1 loading energy captured by a feature subset was calculated as the sum of squared Original PC1 loadings for that subset divided by the sum of squared Original PC1 loadings for all PASs. Leading Edge and Remainder loading-energy fractions were required to sum to 100%. Treatment-control separation was summarized in the PC1-PC2 plane as centroid distance divided by pooled within-group root-mean-square distance. PCA panels reported PAS count, PC1 explained variance, PC1 eigenvalue retention, Original-PC1 loading-energy fraction, and the separation ratio.",
     "",
     "## Volcano figures and tables",
     sprintf("All significance volcanoes used the HBFSS plotting coordinates: apeglm-shrunken log2 fold change on the x-axis and -log10(empirical-null p) on the y-axis. Standard DESeq2, Strong greaterAbs, and Weak lessAbs significance were determined from their own DESeq2 p-values and BH-adjusted p-values, then their markers were projected onto these common HBFSS coordinates only for visual comparison. The HBFSS boundary y=Htau/|LFC| and HCp reference were drawn on the same axes. The same key was used throughout: Std = green diamond, Strong = red square, Weak = blue triangle, HBFSS = purple star. Multiple method markers were superimposed at the same PAS coordinate. LessAbs-only PASs remained background. Each volcano reported the number of significant PASs for Std, Strong, Weak, HBFSS, and their HBFSS/DESeq2 overlap and labeled at most %d final significant PASs.", n_top_labels_volcano),
@@ -2920,7 +2965,7 @@ write_methods_note <- function() {
     "Human 3'aTWAS gene symbols were mapped to rat gene symbols by combining database-supported babelgene human-to-rat ortholog mappings (top=FALSE) with direct case-insensitive symbol-equivalent matches present in the WTTS annotation. For every comparison and analysis view, mapped TWAS orthologs were intersected with Standard, Strong, Weak, and HBFSS WTTS discoveries. Concise TWAS tables reported the human TWAS symbol, rat ortholog, total TWAS records, distinct TWAS transcript count, TWAS multi-transcript/APA status, total WTTS PAS count, WTTS multi-PAS/APA status, significant WTTS PAS identifiers, significant multi-PAS status, and the method(s) and analysis view in which significance was observed.",
     "",
     "## Output organization",
-    "Original (No EVS), NormEVS Lead, NormEVS Rem, RawEVS Lead, and RawEVS Rem were written to separate folders within each comparison for view-specific tables. Manuscript figures were organized as comparison-level panels so related volcano, PCA/EVS, and 3'aTWAS results could be reviewed side by side without redundant individual images. The curated figure archive SEQUENCE_ALL_FIGURES.zip contained manuscript PNG panels only. The separate archive SEQUENCE_ALL_TABLES.zip contained the overall differential-expression method-count table, quantitative EVS/PCA evidence table, one all-view significant-PAS table and method-count table for each comparison, and the combined 3'aTWAS PAS-, gene-, and method-summary tables."
+    "Original (No EVS), VSTEVS Lead, and VSTEVS Rem were written to separate folders within each comparison for view-specific tables. Manuscript figures were organized as comparison-level panels so related volcano, PCA/EVS, and 3'aTWAS results could be reviewed side by side without redundant individual images. The curated figure archive SEQUENCE_ALL_FIGURES.zip contained manuscript PNG panels only. The separate archive SEQUENCE_ALL_TABLES.zip contained the overall differential-expression method-count table, quantitative EVS/PCA evidence table, one all-view significant-PAS table and method-count table for each comparison, and the combined 3'aTWAS PAS-, gene-, and method-summary tables."
   )
 
   writeLines(methods_text, file.path(output_dir, "Methods_Manuscript.md"), useBytes = TRUE)
@@ -3358,6 +3403,7 @@ plot_evs_pca_evidence <- function(comparison_name) {
       values_to = "Percent"
     ) %>%
     dplyr::mutate(
+      Track = factor(Track, levels = unname(track_short[EVS_TRACKS])),
       Metric = factor(
         Metric,
         levels = c(
@@ -3391,77 +3437,6 @@ plot_evs_pca_evidence <- function(comparison_name) {
     ) +
     manuscript_theme() +
     theme(legend.position = "bottom")
-}
-
-plot_empirical_hbfss_support <- function(df, short_title) {
-  req <- c("empirical_p", "HBFSS", "hc_p_threshold_dataset", "hbfss_threshold_dataset")
-  if (length(setdiff(req, names(df))) > 0L) return(NULL)
-
-  plot_df <- df[
-    is.finite(df$empirical_p) & !is.na(df$empirical_p) &
-      is.finite(df$HBFSS) & !is.na(df$HBFSS),
-    ,
-    drop = FALSE
-  ]
-  if (!nrow(plot_df)) return(NULL)
-
-  plot_df$empirical_p <- pmax(plot_df$empirical_p, 1e-300)
-  method_df <- build_significance_plot_long(plot_df)
-
-  hc_raw <- suppressWarnings(as.numeric(plot_df$hc_p_threshold_dataset[1]))
-  htau <- suppressWarnings(as.numeric(plot_df$hbfss_threshold_dataset[1]))
-
-  p <- ggplot() +
-    geom_point(
-      data = plot_df,
-      aes(empirical_p, HBFSS),
-      color = plot_palette$background,
-      size = 0.45,
-      alpha = 0.20
-    ) +
-    geom_point(
-      data = method_df,
-      aes(empirical_p, HBFSS, color = Method, shape = Method),
-      size = 2.25,
-      alpha = 0.98,
-      stroke = 0.80
-    ) +
-    scale_color_manual(
-      values = significance_method_colors,
-      breaks = significance_method_levels,
-      labels = unname(significance_method_labels[significance_method_levels]),
-      drop = FALSE,
-      name = "Method",
-      guide = guide_legend(override.aes = list(size = 3.0, stroke = 0.95))
-    ) +
-    scale_shape_manual(
-      values = significance_method_shapes,
-      breaks = significance_method_levels,
-      labels = unname(significance_method_labels[significance_method_levels]),
-      drop = FALSE,
-      name = "Method"
-    ) +
-    scale_x_log10(labels = scales::label_scientific()) +
-    labs(
-      title = short_title,
-      x = "Empirical p",
-      y = "HBFSS",
-      caption = paste0(
-        if (is.finite(hc_raw) && !is.na(hc_raw)) paste0("HCp=", signif(hc_raw, 3)) else "HCp=NA",
-        "  ",
-        if (is.finite(htau) && !is.na(htau)) paste0("Hτ=", signif(htau, 3)) else "Hτ=NA"
-      )
-    ) +
-    manuscript_theme() +
-    theme(legend.position = "bottom")
-
-  if (is.finite(hc_raw) && !is.na(hc_raw) && hc_raw > 0 && hc_raw <= 1) {
-    p <- p + geom_vline(xintercept = hc_raw, color = plot_palette$hc, linewidth = 0.55, linetype = "dotted")
-  }
-  if (is.finite(htau) && !is.na(htau)) {
-    p <- p + geom_hline(yintercept = htau, color = plot_palette$hbfss_line, linewidth = 0.55, linetype = "dashed")
-  }
-  p
 }
 
 save_paper_pca_panels <- function() {
@@ -3539,79 +3514,6 @@ save_paper_pca_panels <- function() {
   }
 
   invisible(evidence_all)
-}
-
-save_paper_empirical_hbfss_panels <- function() {
-  if (!isTRUE(EXPORT_SUPPORT_FIGURES)) {
-    return(invisible(FALSE))
-  }
-
-  comparison_order <- as.character(comparison_table$comparison_name)
-
-  for (dataset_key in dataset_key_order) {
-    plots <- list()
-
-    if (identical(dataset_key, "raw_dataset")) {
-      track_order_use <- "normalized_evs"
-      panel_title <- "HBFSS calibration | Orig"
-      output_suffix <- "Raw_AllComparisons"
-      panel_height <- 5.8
-    } else {
-      track_order_use <- EVS_TRACKS
-      panel_title <- paste0("HBFSS calibration | ", unname(dataset_short[dataset_key]), " (all EVS tracks)")
-      output_suffix <- paste0(unname(dataset_short[dataset_key]), "_AllComparisons_AllTracks")
-      panel_height <- 1.0 + 5.0 * length(EVS_TRACKS)
-    }
-
-    for (track_key in track_order_use) {
-      for (comparison_name in comparison_order) {
-        df <- read_result_table_for_panel(
-          comparison_name = comparison_name,
-          track_key = track_key,
-          dataset_key = dataset_key
-        )
-
-        if (is.null(df)) {
-          next
-        }
-
-        short_title <- if (identical(dataset_key, "raw_dataset")) {
-          comparison_name
-        } else {
-          paste0(comparison_name, "\n", unname(track_short[track_key]))
-        }
-
-        plots[[length(plots) + 1L]] <- plot_empirical_hbfss_support(
-          df = df,
-          short_title = short_title
-        )
-      }
-    }
-
-    plots <- Filter(Negate(is.null), plots)
-
-    if (length(plots) == 0L) {
-      next
-    }
-
-    panel <- assemble_one_legend_panel(
-      plots,
-      panel_title = panel_title,
-      ncol = length(comparison_order)
-    )
-
-    save_grob(
-      panel,
-      file.path(
-        paper_fig_dir,
-        paste0("Figure_Manuscript_Empirical_HBFSS_", output_suffix, ".png")
-      ),
-      width = 18.0,
-      height = panel_height
-    )
-  }
-
-  invisible(TRUE)
 }
 
 build_discovery_long_table <- function(summary_df) {
@@ -3707,7 +3609,6 @@ save_paper_support_figures <- function(summary_df) {
 
   support_steps <- list(
     PCA = function() save_paper_pca_panels(),
-    Empirical_HBFSS = function() save_paper_empirical_hbfss_panels(),
     Counts = function() save_discovery_count_panel(summary_df)
   )
 
