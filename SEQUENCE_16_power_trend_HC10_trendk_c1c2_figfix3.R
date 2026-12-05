@@ -1,88 +1,209 @@
 #!/usr/bin/env Rscript
 
-PIPELINE_BUILD <- "SEQUENCE_JOURNAL_READY_2026-12-04_NB12TREND"
+PIPELINE_BUILD <- "SEQUENCE_JOURNAL_READY_2026-12-04_POWERTREND"
 
 # =============================================================================
-# SEQUENCE MANUSCRIPT ANALYSIS
-# WTTS-Seq PAS analysis with eigenvector splitting, DESeq2, apeglm,
-# empirical-null calibration, higher criticism, HBFSS, and 3'aTWAS overlap
+# SEQUENCE EVS manuscript pipeline: eigenvector splitting with view-specific
+# power dispersion trends
 # =============================================================================
+# Run (from the repository folder):
+#   SEQUENCE_VALIDATION=0 Rscript SEQUENCE_16_power_trend_HC10_c1c2_final.R   (main analysis)
+#   Rscript SEQUENCE_16_power_trend_HC10_c1c2_final.R                          (with validation)
+# Input: data/WTTS-Seq_2022.2_DE_raw_read_numbers.csv and
+#   data/3aTWAS_genes_of_11_brain_disorders.csv; validation also reads
+#   data/GSE151173_PAS_RAW_Table.txt.gz and
+#   data/GSE100349_Expression_table_WTTS-seq_rat.txt.gz. Output:
+#   exports/sequence_journal_ready (suffix _fixed5000 / _square for the
+#   reference settings). The run writes to <output>_staging and replaces the
+#   previous output only when it completes.
 #
-# ANALYSIS UNIT
-# Each OrigID is analyzed as an individual polyadenylation-site (PAS) feature.
-# Gene symbols are retained as annotation and are not used to collapse PASs
-# before differential-expression testing.
+# ANALYSIS UNIT: each OrigID is one polyadenylation site (PAS). Gene symbols are
+# annotation only. Comparisons: RT0 vs ZT6, RT2 vs ZT8, RT4 vs ZT10, RT8 vs ZT14
+# (five animals per group). Views per comparison: Original (No EVS), VSTEVS Lead
+# (Leading Edge), VSTEVS Rem (Remainder).
 #
-# COMPARISONS
-#   RT0 vs ZT6
-#   RT2 vs ZT8
-#   RT4 vs ZT10
-#   RT8 vs ZT14
+# ORDER OF THE ANALYSIS (per comparison, ten samples; PASs with zero reads in
+# all ten are removed, no other filter):
+#   1. Ranking: blind DESeq2 VST; PCA within each condition; PASs ranked by
+#      |PC1 loading|; ranks put on the half-normal scale
+#      z = qnorm(1 - (rank - 0.5) / (2N)).
+#   2. Split: Leading Edge = sqrt(z_trt^2 + z_ctl^2) >= R_k (circle, primary;
+#      SEQUENCE_EVS_SHAPE=square gives the published union of the two top-k
+#      sets). Remainder = all other PASs.
+#   3. k: the power trend a0 + a1*mean^-b (b = 1 is DESeq2's NB1 + NB2 trend)
+#      is fitted to all PASs, the Leading Edge and the Remainder; the fit gain D_all - D_LE - D_REM (gamma deviance of the
+#      gene-wise dispersions) peaks at k_peak; at the peak each PAS is good
+#      (fits the Leading Edge trend better) or cost; k* is the knee of the
+#      cumulative good-versus-cost Pareto front. SEQUENCE_EVS_K_METHOD=fixed5000
+#      gives the published k = 5,000. No p-value, fold change or call count used.
+#   4. DESeq2 on each view separately: own size factors, gene-wise dispersions,
+#      own power trend, MAP dispersions, Wald test, BH within the view
+#      (DESeq2 default independent filtering and Cook's flagging).
+#   5. Shrinkage: ashr (primary; SEQUENCE_SHRINK=apeglm switches) and apeglm are
+#      both computed; each uses the Original's fitted prior for all three views.
+#   6. Calls: Standard = BH < 0.10 and |shrunken LFC| >= 1; Strong = greaterAbs
+#      (lfcThreshold 1) BH < 0.10 and |shrunken LFC| >= 1; Weak = lessAbs BH < 0.20,
+#      |shrunken LFC| < 1 and HBFSS. HBFSS = |shrunken LFC| x [-log10(empirical p)]
+#      > Htau = -log10(HCp), with empirical p from fdrtool (normal empirical
+#      null) and HCp the higher-criticism threshold over the lowest 10% of
+#      empirical p-values, per view.
+#   0. Design checks before any analysis (Table_Design_Checks.csv).
+#   7. Figures and tables; 3'aTWAS ortholog overlap.
+#   8. Additional analyses: DESeq2-default and edgeR robust QL comparators,
+#      APA (edgeR diffSpliceDGE), 3'aTWAS enrichment (Firth logistic),
+#      40-sample time-course model, and validation (simulation, GSE151173
+#      real-data null splits, leave one animal out per group, pooled-versus-
+#      split bootstrap, external GSE100349 and GSE151173 replication).
+#   9. Run records (Run_Info: sessionInfo, package versions, input MD5s,
+#      settings, renv.lock).
 #
-# ANALYSIS VIEWS PER COMPARISON
-#   Original (No EVS)
-#   VSTEVS Lead
-#   VSTEVS Rem
+# ENVIRONMENT SETTINGS (defaults in brackets): SEQUENCE_EVS_K_METHOD [pareto],
+#   SEQUENCE_EVS_SHAPE [circle], SEQUENCE_SHRINK [ashr], SEQUENCE_EXTRA [1], SEQUENCE_VALIDATION [1],
+#   SEQUENCE_SIM_REPS [10], SEQUENCE_SIM_BASE [RT4_ZT10], SEQUENCE_NULL_SPLITS
+#   [60], SEQUENCE_STABILITY_SUBSETS [25], SEQUENCE_SPLIT_BOOT [19],
+#   SEQUENCE_EXTERNAL [1], SEQUENCE_REPLICATION_SPLITS [10],
+#   SEQUENCE_EXTERNAL_LIVER / SEQUENCE_EXTERNAL_WTTS [data/...],
+#   SEQUENCE_C2_THETA [unset; c1/c2 figure only].
 #
-# EIGENVECTOR SPLITTING
-# VSTEVS uses the DESeq2 variance-stabilizing transformation (blind) of the full
-# comparison before PCA. Within each condition, prcomp is applied directly
-# to the feature-by-sample matrix, absolute PC1 feature loadings
-# are ranked. Primary analysis: k is chosen per comparison by the Pareto knee of
-# the dispersion fit (SEQUENCE_EVS_K_METHOD=pareto) and the Leading Edge is every
-# PAS whose combined rank score sqrt(z_trt^2 + z_untrt^2) reaches the radius of
-# rank k (circle, SEQUENCE_EVS_SHAPE=circle); fixed k = 5,000 and the square
-# (top k in either condition) are the published reference. All other PASs form
-# the Remainder. Downstream DESeq2 always receives raw counts for the
-# selected PAS subset and estimates its own size factors and dispersions.
-#
-# DIFFERENTIAL EXPRESSION AND EFFECT TESTS
-# DESeq2 uses design ~ condition with trt relative to untrt. The ordinary Wald
-# p-value is adjusted by Benjamini-Hochberg at FDR 10%. The manuscript Standard
-# effect is the ordinary DESeq2 BH-significant result restricted to PASs with
-# |apeglm-shrunken LFC| >= 1, so Standard markers cannot occur inside the stated
-# effect boundary. Strong (decoupled) calls use DESeq2 greaterAbs with
-# lfcThreshold = 1, BH padj < 0.10, and the same |apeglm LFC| >= 1 reporting
-# boundary. Weak-CNH support uses DESeq2 lessAbs with lfcThreshold = 1 and BH
-# padj < 0.20; the final Weak category additionally requires |apeglm LFC| < 1
-# and HBFSS significance. apeglm-shrunken LFC is the reported effect estimate,
-# HBFSS effect term, and x-coordinate in all significance figures.
-#
-# EMPIRICAL NULL, HIGHER CRITICISM, AND HBFSS
-# Finite DESeq2 Wald statistics are calibrated with fdrtool using a normal
-# empirical-null model. HBFSS uses the resulting empirical p-values. Higher
-# criticism is applied to the sorted empirical p-values to obtain HCp. With the
-# manuscript LFC boundary c = 1:
-#
-#   Htau = -log10(HCp) * c
-#   HBFSS = |apeglm LFC| * [-log10(empirical p)]
-#
-# A PAS is HBFSS-significant when HBFSS > Htau. HCp is used to derive Htau and
-# is not imposed as an additional significance gate.
-#
-# VOLCANO FIGURES
-# Volcano x-axis: apeglm-shrunken log2 fold change.
-# Volcano y-axis: -log10(empirical p) from the fdrtool empirical-null model.
-# Standard, Strong, Weak, and HBFSS are plotted as separate method layers using
-# one fixed color/marker key across every significance figure. Weak markers are
-# shown only for final Weak discoveries (lessAbs + HBFSS), never for lessAbs-only
-# PASs. Method overlap is reported numerically and by superimposed method markers;
-# it is not treated as a fifth significance method. Each volcano labels at most
-# the top 20 final significant PASs.
-#
-# ADDITIONAL ANALYSES (after the 3'aTWAS overlap; see that section for details)
-# Validation (simulation, GSE151173 real-data null splits, leave one animal
-# out), alternative polyadenylation, 3'aTWAS enrichment and the 40-sample
-# time-course model. Figures V1, A1, T1, C1 in Combined_Figures/Additional.
-#
-# 3'aTWAS COMPARISON
-# After all WTTS analyses and manuscript figures are complete, human 3'aTWAS
-# gene symbols are mapped to rat orthologs. TWAS ortholog overlap is evaluated
-# against every final WTTS significance method (Standard, Strong, Weak, HBFSS)
-# in every analysis view. The TWAS exports identify the human TWAS symbol, rat
-# ortholog, significant PASs, method support, and whether the rat gene contains
-# multiple WTTS PAS features consistent with alternative polyadenylation.
+# METHODS TEXT: MANUSCRIPT_METHODS (below) is the manuscript Methods with its
+# references; it is written to Methods_Manuscript.md in every run, followed by
+# the settings and k of that run.
 # =============================================================================
+
+MANUSCRIPT_METHODS <- c(
+  "# SEQUENCE EVS | Statistical methods",
+  "",
+  "**Eigenvector splitting with view-specific power dispersion trends**  ",
+  "Methods accompanying `SEQUENCE_16_power_trend_HC10_c1c2_final.R` (build SEQUENCE_JOURNAL_READY_2026-12-04_POWERTREND) · 4 December 2026",
+  "",
+  "This document describes the algorithm as implemented. Numerical results are written by the pipeline to the Summary_Tables folder and are not part of this text. The novel components are the eigenvector split (EVS) of the polyadenylation sites into a Leading Edge and a Remainder, the rule that chooses its size k from the dispersion structure, and the HBFSS score; the cited literature supports the constituent statistical methods, not EVS itself. Because EVS chooses its partition from the counts it tests, its false discovery rate (FDR) is not guaranteed by theory; it is assessed empirically by full-pipeline simulation and on real null data from an independent dataset (Validation).",
+  "",
+  "## Study design and input",
+  "",
+  "The analytical unit is a WTTS-Seq polyadenylation site (PAS), identified by OrigID [1]; gene symbols are annotations and are never used to collapse PASs before testing. The study is a 4 × 2 factorial time course: rats in recovery after sleep deprivation (R arms, treatment) sampled at 0, 2, 4 and 8 h of recovery, and undisturbed controls sampled at the same clock times (ZT6, ZT8, ZT10 and ZT14), five animals per arm (40 samples). Four prespecified pairwise comparisons are analysed: RT0 vs ZT6, RT2 vs ZT8, RT4 vs ZT10 and RT8 vs ZT14; the full design is also analysed jointly (Time-course model). Every step of a pairwise comparison uses only its ten samples. Within each comparison, PASs with zero reads in all ten samples are removed and every other PAS is retained; no further abundance filter is applied before testing. Rows with missing or non-numeric counts are removed; counts are checked to be finite and non-negative, and non-integer values would be rounded with a warning. Duplicate OrigIDs are made unique before analysis. Before any analysis, the pipeline checks that every arm has five distinct animals assigned to the right condition, that counts are non-negative integers and that the design matrix has full rank, and stops if any check fails. It also screens for duplicate or near-identical sequencing libraries (between-sample correlation of log counts of at least 0.9999 is flagged), which detects duplicated sequencing but does not by itself establish independence; independence rests on the design, one animal per sample. Reads, detected PASs and size factors per sample are tabulated.",
+  "",
+  "## Eigenvector ranking",
+  "",
+  "For ranking only, DESeq2's variance-stabilizing transformation (vst, blind = TRUE) is computed on the comparison's ten samples [2, 3]. Within each condition, principal component analysis (centred, unscaled; prcomp) is applied to the five-sample PAS matrix and PASs are ranked by |PC1 loading|, rank 1 being the largest [4]. With N PASs in the comparison, each rank r is put on a common scale by the half-normal score z = Φ⁻¹(1 − (r − 0.5)/(2N)), so that z is largest for the top-ranked PAS.",
+  "",
+  "At size k, the Leading Edge is every PAS whose combined score √(z_trt² + z_ctl²) is at least R_k = Φ⁻¹(1 − (k − 0.5)/(2N)) (circle rule, primary). The circle passes through the rank-k cut of each condition, so every PAS in either condition's top k is in the Leading Edge, together with PASs ranked moderately high in both conditions. A Leading Edge PAS is Joint when both scores are at least R_k/√2 and otherwise Disjoint (treatment or control, by the larger score). All other PASs form the Remainder; the partition is exhaustive and disjoint. The published reference rule (square) defines the Leading Edge as the union of the two conditions' top-k sets. The ranking uses no condition contrast, test statistic, p-value or fold change, but it is computed from the counts that are tested.",
+  "",
+  "## Dispersion model",
+  "",
+  "For PAS i in sample j, counts follow a negative binomial generalized linear model with mean μᵢⱼ = sⱼ qᵢⱼ, design ~ condition and variance μᵢⱼ + αᵢ μᵢⱼ² [2]. Gene-wise dispersions are estimated by Cox–Reid adjusted profile likelihood [5, 6]. The dispersion trend is α(μ̄) = a₀ + a₁ μ̄⁻ᵇ, where μ̄ is the PAS's mean of normalized counts. Substituted into the variance it gives μ + a₁μ²⁻ᵇ + a₀μ². With b = 1 this is DESeq2's parametric trend [2], in which a₁ is a variance component proportional to the mean (NB1) and a₀ one proportional to the squared mean (NB2) [7]. Estimating b lets the mean-dependent component take another power (the NB-P form [8]), so DESeq2's trend is the special case b = 1. The trend is fitted by DESeq2's rule for its parametric trend [2, 9]: the gamma deviance of the gene-wise estimates of at least 10⁻⁶ about the trend is minimized, PASs whose gene-wise-to-fitted ratio lies outside [10⁻⁴, 15] are excluded, and the fit is repeated until the excluded set no longer changes; three starting points (the b = 1 fit, b = 1.3 and b = 0.7) guard against a local minimum.",
+  "",
+  "The trend is fitted separately to each analysis view, so the Original, the Leading Edge and the Remainder each receive their own a₀, a₁ and b. For every view the b = 1 fit is computed alongside, and the reduction in deviance achieved by the free exponent (over the PASs inside the exclusion window of both fits) is reported with the coefficients in Table_Dispersion_Trends.csv; if the power fit fails, DESeq2's parametric trend is used and recorded. Final dispersions are DESeq2's maximum a posteriori estimates, shrunk toward the view's trend with the prior variance DESeq2 estimates from the deviations about that trend (floor 0.25); PASs whose gene-wise estimate lies more than two residual standard deviations above the trend keep the gene-wise value [2].",
+  "",
+  "## Choice of k",
+  "",
+  "k is chosen per comparison from the full comparison's dispersion structure. Size factors (median of ratios) and gene-wise dispersions are estimated on the ten samples, and PASs with gene-wise dispersion of at least 10⁻⁶ and a positive mean are used. For a candidate k, the trend above is fitted to all usable PASs, to the Leading Edge and to the Remainder, and each fit's deviance is D = Σᵢ [yᵢ/fᵢ − log(yᵢ/fᵢ) − 1] (half the gamma deviance [9]), with yᵢ the gene-wise and fᵢ the fitted dispersion. The fit gain is S(k) = D_all − D_LE − D_REM. Candidates leave at least 500 usable PASs in each part, with k ≤ min(15,000, ⌊N/2⌋). S is evaluated on a grid of step 250 and refined around the best value at steps 25 and then 1; the maximum is k_peak.",
+  "",
+  "At k_peak, each usable PAS is classed as good if its gene-wise dispersion fits the Leading Edge trend better than the Remainder trend (lower unit deviance), and as cost otherwise. Each PAS's entry rank is the smallest k at which it enters the Leading Edge. Good(k) and Cost(k) are the numbers of good and cost PASs with entry rank at most k. On the Pareto front of (Cost, Good), both axes are rescaled to [0, 1], and k* is the front point farthest from the straight line joining the front's first and last points, a normalized knee rule [10]; ties go to the most good, then the least cost, then the largest k. The per-k fit gain, the Pareto front and k* are written to Summary_Tables. No p-value, fold change or call count enters the choice. The fixed published reference, k = 5,000 per condition, can be run instead (SEQUENCE_EVS_K_METHOD = fixed5000).",
+  "",
+  "## Differential PAS abundance",
+  "",
+  "For each comparison, three views are analysed with DESeq2: the Original (all PASs, no EVS), the Leading Edge and the Remainder [2]. Each view receives its raw counts and is analysed independently: its own median-of-ratios size factors, gene-wise dispersions, power trend and MAP dispersions, and a Wald test of the treatment coefficient (control as reference; betaPrior = FALSE). Benjamini–Hochberg (BH) adjustment is applied within each view [11], with DESeq2's default independent filtering on the mean of normalized counts (α = 0.10) [12] and its default Cook's-distance flagging of outlying samples [13].",
+  "",
+  "Three tests are reported for every view. Standard: ordinary two-sided Wald test, BH < 0.10, and |shrunken log₂ fold change| ≥ 1. Strong: DESeq2's test of |log₂FC| > 1 (lfcThreshold = 1, altHypothesis = greaterAbs), BH < 0.10, and |shrunken log₂FC| ≥ 1 [2]. Weak: DESeq2's test of |log₂FC| < 1 (altHypothesis = lessAbs), whose p-value is the larger of the two one-sided p-values, an intersection–union test [14, 15]; Weak support requires BH < 0.20 and |shrunken log₂FC| < 1, and a final Weak call additionally requires HBFSS significance (below). Standard and Strong calls cannot overlap Weak calls, which the pipeline checks.",
+  "",
+  "Log₂ fold changes are shrunk for the effect gates, HBFSS and figures; shrunken values never define p-values. Two empirical Bayes estimators are computed for every view, both shown to outperform DESeq2's original normal-prior shrinkage [16]. The primary is ashr, applied to DESeq2's maximum-likelihood log₂ fold changes and standard errors with a fitted mixture-of-normals prior (mixcompdist = normal, method = shrink, as in DESeq2's lfcShrink with type = ashr) [17]. The second is apeglm, with a Cauchy prior whose scale is estimated adaptively [16]. For each method the prior is fitted once per comparison, on the Original (all PASs), and reused unchanged for the Leading Edge and Remainder (ashr: the fitted mixture with fixg = TRUE; apeglm: the fitted scale with apeAdapt = FALSE), so a PAS's shrinkage does not depend on the part of the split it falls in. Standard calls under each method are reported side by side (Std_ashr, Std_apeglm), and the fitted priors are written to Table_Shrinkage_Prior.csv. Shrinkage estimators are designed for estimating and ranking effect sizes rather than for testing; the Strong call is the formal test of |log₂FC| > 1.",
+  "",
+  "## Empirical null, higher criticism and HBFSS",
+  "",
+  "Within each view, the finite Wald statistics are supplied to fdrtool (statistic = normal, cutoff method fndr), which fits an empirical null distribution and returns empirical p-values [18, 19]; these are kept separate from DESeq2's p-values. Higher criticism scores (fdrtool hc.score) are computed on the sorted empirical p-values and maximized over the smallest ⌈0.10 n⌉ of them [20, 21]; the empirical p-value at the maximum is the view's threshold HCp, cross-checked against fdrtool's hc.thresh (α₀ = 0.10). A non-positive maximum gives no threshold and no HBFSS calls in that view. For each PAS, HBFSS = |shrunken log₂FC| × [−log₁₀(empirical p)], and a PAS is HBFSS-significant when HBFSS > Hτ = −log₁₀(HCp) × c, with c = 1. HCp is used only to set Hτ and is not applied as a second gate. HBFSS is a prioritization score without a claimed FDR. Overlap is the number of HBFSS-significant PASs that also meet Standard, Strong or Weak support; it is a comparison quantity, not a separate test.",
+  "",
+  "## PCA summaries",
+  "",
+  "PCA figures use the same variance-stabilized matrix that defines EVS, without further transformation. For the Original, Leading Edge and Remainder, PCA over all samples of the comparison reports the share of variance on PC1 and PC2, the PC1 eigenvalue relative to the Original's, the share of the Original's squared PC1 loadings carried by the view's PASs (Leading Edge and Remainder shares must sum to 100%, which the pipeline checks), and treatment–control separation in the PC1–PC2 plane (centroid distance divided by the pooled within-group root-mean-square distance).",
+  "",
+  "## Figures",
+  "",
+  "Volcano plots show the shrunken log₂ fold change against −log₁₀(empirical p) for every view of a comparison on a common vertical scale. Standard, Strong, Weak and HBFSS calls are drawn as separate markers (Standard green diamond, Strong red square, Weak blue triangle, HBFSS purple star); Standard, Strong and Weak calls are decided by their own DESeq2 tests and only placed on these axes for comparison. The HBFSS boundary, −log₁₀ p = Hτ/|log₂FC|, the HCp line and the |log₂FC| = 1 lines are drawn, and at most ten called PASs per panel are labelled by gene symbol. Further figures show the PCA summaries, each PAS's position on the two conditions' PC1 loadings coloured by EVS class, the c1/c2 regions (descriptive; c2 is where PASs switch to fitting the Leading Edge trend better), discovery counts, 3′aTWAS overlap, APA (Figure A1), 3′aTWAS enrichment (Figure T1), the time-course model (Figure C1) and the simulation (Figure V1).",
+  "",
+  "## 3′aTWAS overlap",
+  "",
+  "Genes from the 3′UTR alternative polyadenylation transcriptome-wide association study (3′aTWAS) of 11 brain disorders [22] are mapped from human to rat with babelgene, which compiles orthology assertions from the HGNC Comparison of Orthology Predictions (at least one supporting source; all matches retained) [23]. Human symbols that match a rat WTTS gene symbol up to capitalization are added; every mapping records its source (babelgene or symbol). For every comparison and view, mapped genes are intersected with the Standard, Strong, Weak and HBFSS calls, and the tables report the human and rat symbols, the number of TWAS records and transcripts, the number of WTTS PASs in the gene and the supporting methods. Overlap is corroboration, not causal evidence, and no TWAS result is used to choose any setting.",
+  "",
+  "## Alternative polyadenylation",
+  "",
+  "APA is analysed separately from PAS abundance. Gene units are gene symbol, chromosome and strand, and PASs are ordered along the direction of transcription by peak coordinate. For each comparison, PASs of the Original analysis are used, with offsets from its DESeq2 size factors, in edgeR quasi-likelihood negative binomial models with robust dispersion estimation [24–28]. (i) Usage: for genes with at least two PASs, diffSpliceDGE tests each PAS against the gene's other PASs; gene-level p-values are Simes combinations [29], with BH across genes. (ii) Direction: within each gene, the two most used PASs with a mean normalized count of at least 5 each form a proximal/distal pair. RED is the treatment log₂ fold change of the distal PAS minus that of the proximal PAS, tested by diffSpliceDGE's gene-level test of the pair, with BH across genes (FDR < 0.10). Positive RED is a shift toward the distal site (longer 3′ end) and negative RED a shift toward the proximal site; whether either PAS lies in the Leading Edge is reported.",
+  "",
+  "## 3′aTWAS enrichment",
+  "",
+  "For each comparison, a gene-level outcome is regressed on the 3′aTWAS indicator (gene mapped from a 3′aTWAS gene, as above) by Firth's penalized-likelihood logistic regression (logistf), adjusting for log(1 + number of PASs) and log(1 + mean normalized count), with profile penalized-likelihood 95% intervals for the odds ratio [30, 31]. If logistf cannot be installed, ordinary logistic regression with Wald intervals is used and labelled as such. Outcomes are differential APA (any gene unit with Simes FDR < 0.10) and a Standard call at any PAS of the gene, for the Original and for EVS (Leading Edge or Remainder), on one background: rat genes with a human ortholog in babelgene, or every annotated gene if that list is unavailable. A test with fewer than 10 genes, or without both outcomes or both indicator values, is reported as not estimable. BH is applied across all comparisons and outcomes.",
+  "",
+  "## Time-course model",
+  "",
+  "All 40 samples are analysed in one DESeq2 model, ~ time + condition + time:condition, in which time is the recovery time point with its own control group [2]. Experiment-wide size factors, the power trend and MAP dispersions are estimated as above for all PASs with any reads. The time-varying recovery effect is the likelihood-ratio test against ~ time + condition. The recovery effect at each time is the Wald test of the condition coefficient plus that time's interaction coefficient. Each set of tests is BH-adjusted (BH < 0.10). This model uses one dispersion population and is not used to choose any EVS setting.",
+  "",
+  "## Comparator methods",
+  "",
+  "Each comparison is also analysed with DESeq2 at its default settings (DESeq: own size factors, parametric trend, MAP dispersions, Wald test, independent filtering and Cook's flagging, the primary shrinkage with its own fitted prior) [2, 16, 17] and with edgeR robust quasi-likelihood (TMM normalization, robust empirical Bayes dispersions, quasi-likelihood F-test) [24–28, 32]. Both receive the Standard rule (BH < 0.10 and |log₂FC| ≥ 1, with shrunken fold changes for DESeq2 and edgeR's unshrunken fold changes). Calls and their overlap with the Original and EVS Standard calls are reported; the comparators are also applied in every external analysis below.",
+  "",
+  "## Validation",
+  "",
+  "Every validation analysis re-runs the complete procedure on its own counts (VST ranking, k by the selected rule, the split, the three DESeq2 analyses with the shared shrinkage priors, and the tests); no ranking, k or dispersion is reused from the observed data. Label permutation of the observed data is not used, because permuting animals within a comparison dilutes real treatment effects without removing them.",
+  "",
+  "(1) Simulation. Counts are drawn from the fitted Original model of one comparison (RT4 vs ZT10 by default): PAS means, size factors, and log dispersions drawn from a normal distribution centred on a fitted trend with DESeq2's prior variance. A sample-level effect shared by the PASs of one gene (SD 0.10 on the log scale) induces dependence. Scenarios: no true changes; and 6% of PASs changed (|log₂FC| = 0.5, 1 and 2, 2% each, random sign) with one dispersion population, with the Leading Edge and Remainder trends as fitted, with continuous heterogeneity (an extra PAS-level log-dispersion shift, SD 0.8), and with the two populations assigned at random plus a latent sample factor on 10% of PASs that dominates PC1. Ten data sets per scenario by default. For the Original and EVS, the empirical FDR is the mean false discovery proportion of the Standard call (zero when there are no calls), with an empirical-Bernstein 95% interval, which keeps a non-zero width when every proportion is zero [33]. Power (share of true changes called) is reported overall and by effect size, with mean ± 1.96 SE; the same quantities are reported for BH < 0.10 without the fold-change gate. The design follows Morris et al. [34].",
+  "",
+  "(2) Real-data null. Wild-type mouse liver 3′ mRNA-seq (GEO GSE151173; six animals at each of six time points) [35, 36]. At each time point the six animals are split three versus three in all 10 distinct ways (60 splits). Genotype, time and tissue are identical, so every call is false. Reported per split and summarized per time point for the Original, EVS and both comparators: Standard calls, BH calls and the share of p-values below 0.05.",
+  "",
+  "(3) Stability. For each comparison, every subset that leaves out one treated and one control animal (25 subsets) is re-analysed. Reported: k, Leading Edge size, its Jaccard similarity with the full-data Leading Edge, and the share of full-data EVS Standard calls reproduced (median and 2.5–97.5% range).",
+  "",
+  "(4) Pooled versus split. Whether the data support two dispersion populations at all is tested by a parametric bootstrap of the complete adaptive procedure, because k is chosen and the ranking is learned from the data, so the fit gain has no standard reference distribution [37]. The statistic T is the largest fit gain S(k) on the step-250 grid. B data sets (19 by default) are simulated from the comparison's fitted Original model under one dispersion population: DESeq2's fitted means (so true condition effects are kept), size factors and design, with log dispersions drawn from a normal distribution centred on the Original trend with DESeq2's prior variance. Each data set is re-ranked (VST, per-condition PC1) and re-scanned in full. With B_ok successful replicates (at least 80% required), p = (1 + #{T* ≥ T_obs})/(B_ok + 1) [38], and two populations are supported when p ≤ 0.05. EVS is reported whatever the result.",
+  "",
+  "(5) External data. The frozen procedure, with nothing changed after these data were seen, and both comparators are applied to two independent public datasets. Sample identities, group sizes, unique PAS identifiers and integer counts are checked first. GEO GSE100349 (rat WTTS-seq, the same protocol and species as the primary study; Control versus OB, four animals per group; an unlabelled total row is removed) [39] has no known truth; reported are each method's calls, k* and the bootstrap test (4). GSE151173 wild-type ZT14 versus ZT02 (antiphase, prespecified) is analysed with all six animals per time point. It is also used for replication with independent animals: the animals are divided into two disjoint halves of three plus three (10 random divisions by default). Each method is applied to half A, and half B supplies a reference defined independently of EVS, the PASs called at BH < 0.10 by both DESeq2 default and edgeR. Reported for Standard and BH calls: the share of the reference recovered in half A, and the share of half-A calls with the same sign and p < 0.05 in half B under both comparators. The reference is built from conventional methods and can favour them; it is not ground truth.",
+  "",
+  "## Software, output and reproducibility",
+  "",
+  "The pipeline runs in R with DESeq2, ashr, apeglm, fdrtool, edgeR, logistf and babelgene [2, 16–18, 23, 28, 30]. Settings are read from environment variables: SEQUENCE_EVS_K_METHOD (pareto, default; fixed5000), SEQUENCE_EVS_SHAPE (circle, default; square), SEQUENCE_SHRINK (ashr, default; apeglm), SEQUENCE_EXTRA, SEQUENCE_VALIDATION, SEQUENCE_SIM_REPS (10), SEQUENCE_SIM_BASE (RT4_ZT10), SEQUENCE_NULL_SPLITS (60), SEQUENCE_STABILITY_SUBSETS (25), SEQUENCE_SPLIT_BOOT (19), SEQUENCE_EXTERNAL (1), SEQUENCE_REPLICATION_SPLITS (10), SEQUENCE_EXTERNAL_LIVER and SEQUENCE_EXTERNAL_WTTS (paths of the GSE151173 and GSE100349 count tables). Random numbers use fixed seeds. Each run writes into a staging directory that replaces the previous output directory (exports/sequence_journal_ready, with suffixes for the reference settings) only after the run completes, so a failed run leaves earlier results intact. The directory holds per-view result tables for every PAS, significant-site and method-count tables, the k scan, the Pareto front, the apeglm prior scales, figures, a browsable figure gallery and two ZIP archives. A Run_Info folder records sessionInfo(), every loaded package with its version and source, the size and MD5 checksum of every input file, the settings, seed and run time, and an renv lockfile (renv.lock, restorable with renv::restore()) when renv is installed [40]. Raw data, annotations, TWAS inputs and code are never modified.",
+  "",
+  "## Limitations",
+  "",
+  "EVS chooses its partition and k from the counts it tests, and the Leading Edge and Remainder are BH-adjusted separately, so the nominal FDR of EVS is not guaranteed by theory; it rests on the empirical validation, whose precision depends on the number of simulated data sets and null splits. The simulation uses parameters fitted to one comparison. The real-data null comes from another species, tissue and protocol, with three animals per group. The external rat dataset has four animals per group and no known truth, and neither external dataset is a sleep-deprivation study, so they test error control and reproducibility rather than the biological findings. The pooled-versus-split bootstrap with 19 replicates can reach p = 0.05 only when no replicate equals or exceeds the observed statistic. Leading Edge PASs have larger dispersions and therefore larger standard errors, so under either shared prior their fold changes are shrunk more, which reduces the Standard calls that require |shrunken log₂FC| ≥ 1. The time-course model uses one dispersion population. Without a transcript annotation, APA shifts are reported as distal/proximal switching rather than 3′UTR lengthening or shortening. The 10% and 20% FDR levels are prespecified, and no discovery count or TWAS result was used to tune any setting.",
+  "",
+  "# References",
+  "1. Zhou X, Li R, Michal JJ, Wu XL, Liu Z, Zhao H, Xia Y, Du W, Wildung MR, Pouchnik DJ, Harland RM, Jiang Z. Accurate profiling of gene expression and alternative polyadenylation with whole transcriptome termini site sequencing (WTTS-Seq). Genetics. 2016;203:683–697. https://doi.org/10.1534/genetics.116.188508",
+  "2. Love MI, Huber W, Anders S. Moderated estimation of fold change and dispersion for RNA-seq data with DESeq2. Genome Biology. 2014;15:550. https://doi.org/10.1186/s13059-014-0550-8",
+  "3. Anders S, Huber W. Differential expression analysis for sequence count data. Genome Biology. 2010;11:R106. https://doi.org/10.1186/gb-2010-11-10-r106",
+  "4. Jolliffe IT, Cadima J. Principal component analysis: a review and recent developments. Philosophical Transactions of the Royal Society A. 2016;374:20150202. https://doi.org/10.1098/rsta.2015.0202",
+  "5. Cox DR, Reid N. Parameter orthogonality and approximate conditional inference. Journal of the Royal Statistical Society B. 1987;49:1–39. https://doi.org/10.1111/j.2517-6161.1987.tb01422.x",
+  "6. McCarthy DJ, Chen Y, Smyth GK. Differential expression analysis of multifactor RNA-Seq experiments with respect to biological variation. Nucleic Acids Research. 2012;40:4288–4297. https://doi.org/10.1093/nar/gks042",
+  "7. Cameron AC, Trivedi PK. Econometric models based on count data: comparisons and applications of some estimators and tests. Journal of Applied Econometrics. 1986;1:29–53. https://doi.org/10.1002/jae.3950010104",
+  "8. Greene W. Functional form and heterogeneity in models for count data. Foundations and Trends in Econometrics. 2007;1:113–218. https://doi.org/10.1561/0800000008",
+  "9. McCullagh P, Nelder JA. Generalized Linear Models. 2nd ed. London: Chapman & Hall; 1989.",
+  "10. Satopää V, Albrecht J, Irwin D, Raghavan B. Finding a \"Kneedle\" in a haystack: detecting knee points in system behavior. In: 31st International Conference on Distributed Computing Systems Workshops (ICDCS Workshops). IEEE; 2011:166–171.",
+  "11. Benjamini Y, Hochberg Y. Controlling the false discovery rate: a practical and powerful approach to multiple testing. Journal of the Royal Statistical Society B. 1995;57:289–300. https://doi.org/10.1111/j.2517-6161.1995.tb02031.x",
+  "12. Bourgon R, Gentleman R, Huber W. Independent filtering increases detection power for high-throughput experiments. PNAS. 2010;107:9546–9551. https://doi.org/10.1073/pnas.0914005107",
+  "13. Cook RD. Detection of influential observation in linear regression. Technometrics. 1977;19:15–18. https://doi.org/10.1080/00401706.1977.10489493",
+  "14. Berger RL, Hsu JC. Bioequivalence trials, intersection–union tests and equivalence confidence sets. Statistical Science. 1996;11:283–319. https://doi.org/10.1214/ss/1032280304",
+  "15. Schuirmann DJ. A comparison of the two one-sided tests procedure and the power approach for assessing the equivalence of average bioavailability. Journal of Pharmacokinetics and Biopharmaceutics. 1987;15:657–680. https://doi.org/10.1007/BF01068419",
+  "16. Zhu A, Ibrahim JG, Love MI. Heavy-tailed prior distributions for sequence count data: removing the noise and preserving large differences. Bioinformatics. 2019;35:2084–2092. https://doi.org/10.1093/bioinformatics/bty895",
+  "17. Stephens M. False discovery rates: a new deal. Biostatistics. 2017;18:275–294. https://doi.org/10.1093/biostatistics/kxw041",
+  "18. Strimmer K. fdrtool: a versatile R package for estimating local and tail area-based false discovery rates. Bioinformatics. 2008;24:1461–1462. https://doi.org/10.1093/bioinformatics/btn209",
+  "19. Efron B. Large-scale simultaneous hypothesis testing: the choice of a null hypothesis. Journal of the American Statistical Association. 2004;99:96–104. https://doi.org/10.1198/016214504000000089",
+  "20. Donoho D, Jin J. Higher criticism for detecting sparse heterogeneous mixtures. Annals of Statistics. 2004;32:962–994. https://doi.org/10.1214/009053604000000265",
+  "21. Donoho D, Jin J. Higher criticism thresholding: optimal feature selection when useful features are rare and weak. PNAS. 2008;105:14790–14795. https://doi.org/10.1073/pnas.0807471105",
+  "22. Cui Y, Arnold FJ, Peng F, Wang D, Li JS, Michels S, Wagner EJ, La Spada AR, Li W. Alternative polyadenylation transcriptome-wide association study identifies APA-linked susceptibility genes in brain disorders. Nature Communications. 2023;14:583. https://doi.org/10.1038/s41467-023-36311-8",
+  "23. Dolgalev I. babelgene: gene orthologs for model organisms in a tidy data format. R package version 22.9; 2022. https://doi.org/10.32614/CRAN.package.babelgene",
+  "24. Robinson MD, McCarthy DJ, Smyth GK. edgeR: a Bioconductor package for differential expression analysis of digital gene expression data. Bioinformatics. 2010;26:139–140. https://doi.org/10.1093/bioinformatics/btp616",
+  "25. Lund SP, Nettleton D, McCarthy DJ, Smyth GK. Detecting differential expression in RNA-sequence data using quasi-likelihood with shrunken dispersion estimates. Statistical Applications in Genetics and Molecular Biology. 2012;11(5). https://doi.org/10.1515/1544-6115.1826",
+  "26. Chen Y, Lun ATL, Smyth GK. From reads to genes to pathways: differential expression analysis of RNA-Seq experiments using Rsubread and the edgeR quasi-likelihood pipeline. F1000Research. 2016;5:1438. https://doi.org/10.12688/f1000research.8987.2",
+  "27. Phipson B, Lee S, Majewski IJ, Alexander WS, Smyth GK. Robust hyperparameter estimation protects against hypervariable genes and improves power to detect differential expression. Annals of Applied Statistics. 2016;10:946–963. https://doi.org/10.1214/16-AOAS920",
+  "28. Chen Y, Chen L, Lun ATL, Baldoni PL, Smyth GK. edgeR v4: powerful differential analysis of sequencing data with expanded functionality and improved support for small counts and larger datasets. Nucleic Acids Research. 2025;53:gkaf018. https://doi.org/10.1093/nar/gkaf018",
+  "29. Simes RJ. An improved Bonferroni procedure for multiple tests of significance. Biometrika. 1986;73:751–754. https://doi.org/10.1093/biomet/73.3.751",
+  "30. Firth D. Bias reduction of maximum likelihood estimates. Biometrika. 1993;80:27–38. https://doi.org/10.1093/biomet/80.1.27",
+  "31. Heinze G, Schemper M. A solution to the problem of separation in logistic regression. Statistics in Medicine. 2002;21:2409–2419. https://doi.org/10.1002/sim.1047",
+  "32. Robinson MD, Oshlack A. A scaling normalization method for differential expression analysis of RNA-seq data. Genome Biology. 2010;11:R25. https://doi.org/10.1186/gb-2010-11-3-r25",
+  "33. Maurer A, Pontil M. Empirical Bernstein bounds and sample variance penalization. Proceedings of the 22nd Conference on Learning Theory (COLT). 2009. https://arxiv.org/abs/0907.3740",
+  "34. Morris TP, White IR, Crowther MJ. Using simulation studies to evaluate statistical methods. Statistics in Medicine. 2019;38:2074–2102. https://doi.org/10.1002/sim.8086",
+  "35. Greenwell BJ, Beytebiere JR, Lamb TM, Bell-Pedersen D, Merlin C, Menet JS. Isoform-specific regulation of rhythmic gene expression by alternative polyadenylation. bioRxiv. 2020. https://doi.org/10.1101/2020.12.12.422514",
+  "36. NCBI Gene Expression Omnibus GSE151173. Investigation of diurnal polyadenylation site usage reveals differential regulation in the transcription of gene isoforms (mouse liver 3′ mRNA-seq). https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE151173",
+  "37. McLachlan GJ. On bootstrapping the likelihood ratio test statistic for the number of components in a normal mixture. Journal of the Royal Statistical Society Series C (Applied Statistics). 1987;36:318–324. https://doi.org/10.2307/2347790",
+  "38. Phipson B, Smyth GK. Permutation p-values should never be zero: calculating exact p-values when permutations are randomly drawn. Statistical Applications in Genetics and Molecular Biology. 2010;9:39. https://doi.org/10.2202/1544-6115.1585",
+  "39. NCBI Gene Expression Omnibus GSE100349. WTTS-seq expression table, rat, Control and OB. https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE100349",
+  "40. Ushey K, Wickham H. renv: project environments. R package. https://doi.org/10.32614/CRAN.package.renv"
+)
 
 required_packages <- c(
   "DESeq2",
@@ -174,16 +295,16 @@ if (!is.numeric(HC_ALPHA0) || length(HC_ALPHA0) != 1L ||
   stop("HC_ALPHA0 must be a single finite number in (0, 1].")
 }
 
-# EVS method specification: select exactly the 5,000 highest absolute PC1
-# loadings independently from each condition eigenvector.
+# Published reference cutoff (SEQUENCE_EVS_K_METHOD=fixed5000): the top 5,000
+# |PC1 loadings| of each condition. The primary analysis chooses k* instead.
 top_n_target <- 5000L
 
 # EVS cutoff (SEQUENCE_EVS_K_METHOD):
 #   pareto (default, primary): k chosen per comparison from the data. PASs are
 #     ordered by |PC1 loading| of the VST matrix within each condition. For each
 #     candidate k the score is the gain in fit (gamma deviance of the gene-wise
-#     dispersions) of separate NB1+NB2 trends (a0 + a1/mean) for the Leading Edge
-#     and Remainder over one such trend (grid of 250, 25, then 1). At the peak, every usable
+#     dispersions) of separate power trends (a0 + a1*mean^-b) for the Leading
+#     Edge and Remainder over one such trend (grid of 250, 25, then 1). At the peak, every usable
 #     PAS is good (fits the Leading Edge trend better) or cost (fits the
 #     Remainder trend better); walking down the ranking, cumulative good and cost
 #     form a Pareto front and k* is its knee (pareto_knee). No p-value, fold
@@ -195,6 +316,22 @@ if (!EVS_K_METHOD %in% c("pareto", "fixed5000")) stop("SEQUENCE_EVS_K_METHOD mus
 # Remainder of the same comparison use that same prior (one prior estimated from
 # all PASs), so a PAS's shrinkage does not depend on the subset it is in.
 ape_prior_rows <- list()
+# Shrinkage used for the effect gates, HBFSS and figures (SEQUENCE_SHRINK):
+#   ashr (default, primary): adaptive shrinkage with a fitted mixture-of-normals
+#     prior (ashr::ash, mixcompdist = "normal", method = "shrink", as in DESeq2's
+#     lfcShrink(type = "ashr")); the Original's fitted mixture is reused for the
+#     Leading Edge and Remainder (fixg = TRUE).
+#   apeglm: Cauchy prior, the Original's adaptive scale shared likewise.
+# Both are always computed and reported; Std_apeglm / Std_ashr in the count
+# tables give the Standard calls under each.
+SHRINK_METHOD <- Sys.getenv("SEQUENCE_SHRINK", unset = "ashr")
+if (!SHRINK_METHOD %in% c("ashr", "apeglm")) stop("SEQUENCE_SHRINK must be 'ashr' or 'apeglm'.")
+if (!requireNamespace("ashr", quietly = TRUE)) {
+  message("Installing CRAN package 'ashr'...")
+  suppressWarnings(try(utils::install.packages("ashr", repos = "https://cloud.r-project.org", quiet = TRUE), silent = TRUE))
+  if (!requireNamespace("ashr", quietly = TRUE)) stop("The R package 'ashr' is required (install.packages('ashr')).")
+}
+SHRINK_LABEL <- SHRINK_METHOD
 evs_k_cache <- list()
 
 # EVS boundary shape (SEQUENCE_EVS_SHAPE). Both use the same per-condition PC1
@@ -237,12 +374,12 @@ EXPORT_INDIVIDUAL_VIEW_FIGURES <- FALSE
 # -----------------------------------------------------------------------------
 # Statistical decision rules
 # -----------------------------------------------------------------------------
-#   Std       = ordinary DESeq2 Wald BH padj < 0.10 AND |apeglm LFC| >= 1
+#   Std       = ordinary DESeq2 Wald BH padj < 0.10 AND |shrunken LFC| >= 1
 #   Strong    = DESeq2 greaterAbs(lfcThreshold = 1) BH padj < 0.10
-#               AND |apeglm LFC| >= 1
+#               AND |shrunken LFC| >= 1
 #   Weak-CNH  = DESeq2 lessAbs(lfcThreshold = 1) BH padj < 0.20
-#   HBFSS     = |apeglm LFC| * [-log10(empirical p)] > Htau
-#   Weak      = Weak-CNH AND |apeglm LFC| < 1 AND HBFSS
+#   HBFSS     = |shrunken LFC| * [-log10(empirical p)] > Htau
+#   Weak      = Weak-CNH AND |shrunken LFC| < 1 AND HBFSS
 #   Overlap   = HBFSS AND (Std OR Strong OR Weak-CNH)
 #
 # HCp is the higher-criticism empirical-p threshold used to calculate Htau.
@@ -416,12 +553,17 @@ find_repo_root <- function() {
 
 repo_root <- find_repo_root()
 
-output_dir <- file.path(
+# The run writes into <final>_staging. Only after it completes is the previous
+# final output replaced (end of this file), so a failed run leaves the earlier
+# results intact. Nothing outside these two folders under exports/ is touched.
+final_output_dir <- file.path(
   repo_root,
   "exports",
   paste0(if (identical(EVS_K_METHOD, "pareto")) "sequence_journal_ready" else "sequence_journal_ready_fixed5000",
          if (identical(EVS_SHAPE, "square")) "_square" else "")
 )
+output_dir <- paste0(final_output_dir, "_staging")
+RUN_STARTED <- Sys.time()
 
 if (dir.exists(output_dir)) {
   unlink(output_dir, recursive = TRUE, force = TRUE)
@@ -742,7 +884,7 @@ safe_hc_thresh <- function(empirical_p, dataset_name) {
 
   message(
     sprintf(
-      "[%s] HC calibration: alpha0=%.3f, HCmax=%.6f, HCp=%.8g, search=%d/%d empirical p-values.",
+      "[%s] HC threshold: alpha0=%.3f, HCmax=%.6f, HCp=%.8g, search=%d/%d empirical p-values.",
       dataset_name,
       HC_ALPHA0,
       best_hc,
@@ -1035,8 +1177,8 @@ sprintf('<header class="band"><h1>EVS figures</h1><p>k method: %s. Tracks: %s. %
 '<script>{',
 paste0('const FILES=', files_js, ';'),
 'const ORDER=["Discovery counts","Volcano","PCA","PC1 evidence","EVS sites","3\'aTWAS","c1/c2 2D","Validation","APA","3\'aTWAS enrichment","Time course","Other"];',
-'const WIDE=new Set(["Discovery counts","Volcano","HBFSS calibration","3\'aTWAS","Validation","APA","3\'aTWAS enrichment","Time course"]);',
-'const sec=n=>/Figure_V1_/.test(n)?"Validation":/Figure_A1_/.test(n)?"APA":/Figure_T1_/.test(n)?"3\'aTWAS enrichment":/Figure_C1_/.test(n)?"Time course":/EVS_Sites/.test(n)?"EVS sites":/c1_c2/.test(n)?"c1/c2 2D":/Volcano/.test(n)?"Volcano":/PCA_EVS/.test(n)?"PCA":/PC1_Evidence/.test(n)?"PC1 evidence":/TWAS/.test(n)?"3\'aTWAS":/HBFSS/.test(n)?"HBFSS calibration":/Discovery/.test(n)?"Discovery counts":"Other";',
+'const WIDE=new Set(["Discovery counts","Volcano","HBFSS threshold","3\'aTWAS","Validation","APA","3\'aTWAS enrichment","Time course"]);',
+'const sec=n=>/Figure_V1_/.test(n)?"Validation":/Figure_A1_/.test(n)?"APA":/Figure_T1_/.test(n)?"3\'aTWAS enrichment":/Figure_C1_/.test(n)?"Time course":/EVS_Sites/.test(n)?"EVS sites":/c1_c2/.test(n)?"c1/c2 2D":/Volcano/.test(n)?"Volcano":/PCA_EVS/.test(n)?"PCA":/PC1_Evidence/.test(n)?"PC1 evidence":/TWAS/.test(n)?"3\'aTWAS":/HBFSS/.test(n)?"HBFSS threshold":/Discovery/.test(n)?"Discovery counts":"Other";',
 'const figs=FILES.map(f=>{const n=f.split("/").pop().replace(/\\.png$/i,"");const c=(n.match(/RT\\d_ZT\\d+/)||[""])[0];const t=(n.match(/(NormEVS|RawEVS|VSTEVS|CPMEVS|PearsonEVS)/)||[""])[0];return{f,n,sec:sec(n),cmp:c,tr:t}});',
 'const CMPS=[...new Set(figs.map(x=>x.cmp).filter(Boolean))].sort((a,b)=>(+a.match(/RT(\\d)/)[1])-(+b.match(/RT(\\d)/)[1]));',
 'const TRS=["NormEVS","RawEVS","VSTEVS","CPMEVS","PearsonEVS"].filter(t=>figs.some(x=>x.tr===t));',
@@ -1124,12 +1266,14 @@ create_all_tables_zip <- function() {
   add_if_exists(file.path(summary_table_dir, "Table_EVS_PCA_Evidence.csv"))
   add_if_exists(file.path(summary_table_dir, "Table_EVS_c1_c2_Summary.csv"))
   add_if_exists(file.path(summary_table_dir, "Table_EVS_Trend_K.csv"))
-  add_if_exists(file.path(summary_table_dir, "Table_apeglm_Prior.csv"))
+  add_if_exists(file.path(summary_table_dir, "Table_Shrinkage_Prior.csv"))
   for (f in list.files(summary_table_dir, pattern = "^Table_EVS_Trend_K_Scan_.*\\.csv$", full.names = TRUE)) add_if_exists(f)
   for (f in list.files(summary_table_dir, pattern = "^Table_EVS_Pareto_Front_.*\\.csv$", full.names = TRUE)) add_if_exists(f)
   add_if_exists(file.path(output_dir, "Figure_Failures.csv"))
   add_if_exists(file.path(output_dir, "Additional_Analyses_Status.txt"))
-  for (f in list.files(summary_table_dir, pattern = "^Table_(Validation|V2|V3|APA|TWAS_Enrichment|TimeCourse)_.*\\.csv$", full.names = TRUE)) add_if_exists(f)
+  for (f in list.files(summary_table_dir, pattern = "^Table_(Validation|V2|V3|APA|TWAS_Enrichment|TimeCourse|Comparator|Split_Bootstrap|External|Design|Dispersion)_?.*\\.csv$", full.names = TRUE)) add_if_exists(f)
+  for (f in list.files(file.path(output_dir, "Run_Info"), full.names = TRUE)) add_if_exists(f)
+  add_if_exists(file.path(output_dir, "Methods_Manuscript.md"))
   for (f in list.files(file.path(output_dir, "Full_Results"), pattern = "\\.csv\\.gz$", full.names = TRUE)) add_if_exists(f)
 
   for (comparison_name in as.character(comparison_table$comparison_name)) {
@@ -1174,6 +1318,7 @@ create_all_tables_zip <- function() {
 # =============================================================================
 
 count_file <- resolve_existing_file(count_file_candidates, "WTTS count file")
+input_files_used <- list(WTTS_counts = count_file)   # checksummed in Run_Info
 
 message("Using count file: ", count_file)
 message("Repository root: ", repo_root)
@@ -1421,10 +1566,9 @@ compute_pc1_loading_table <- function(value_df, sample_names, top_n = top_n_targ
     stop("EVS PCA requires at least two samples in each condition.")
   }
 
-  # Supplied EVS method: run PCA directly on the pre-split matrix for the
-  # condition, extract the PC1 feature eigenvector/loading, take absolute values,
-  # rank descending, and select the fixed top-5,000. No log transformation is
-  # applied before PCA.
+  # PCA of the condition's samples on the supplied matrix (the blind VST of the
+  # full comparison; no further transformation), centred and unscaled. PASs are
+  # ranked by |PC1 loading| (rank 1 = largest); top_n marks the top-k set.
   pca_fit <- stats::prcomp(
     t(x),
     center = TRUE,
@@ -1468,12 +1612,20 @@ compute_pc1_loading_table <- function(value_df, sample_names, top_n = top_n_targ
   )
 }
 
-# NB dispersion trend: dispersion = a0 + a1 / mean, i.e. variance =
-# mean + a1 * mean (NB1 part) + a0 * mean^2 (NB2 part). Fitted exactly as
-# DESeq2's parametric trend (gamma GLM with identity link, iterative removal of
-# PASs whose gene-wise/fitted ratio is outside 1e-4..15). Used to choose k, for
-# the c1/c2 figures, and (through DESeq2 itself) in every DESeq2 analysis.
-nb_trend_params <- function(bm, ge) {
+# Dispersion trend (every view, the choice of k and the c1/c2 figure):
+#   alpha(mean) = a0 + a1 * mean^(-b), i.e. variance = mean + a1 * mean^(2 - b)
+#   + a0 * mean^2. b = 1 is DESeq2's parametric trend (NB1 + NB2); b is
+#   estimated (NB-P form), so each view's own fit decides how far it departs
+#   from NB1 + NB2. Fitted by DESeq2's rule for its parametric trend: gamma
+#   deviance of the gene-wise dispersions (>= 1e-6) is minimised, PASs whose
+#   gene-wise/fitted ratio lies outside 1e-4..15 are removed and the fit is
+#   repeated until that set no longer changes. Three starting points (the b = 1
+#   fit, b = 1.3 and b = 0.7) guard against a local minimum.
+trend_unit_dev <- function(y, f) y / f - log(y / f) - 1
+trend_at <- function(co, x) co[1] + co[2] * x^(-co[3])
+
+# b = 1 fit exactly as DESeq2's parametricDispersionFit (gamma GLM, identity link).
+trend_params_b1 <- function(bm, ge) {
   if (length(ge) < 100L) return(NULL)
   co <- c(0.1, 1); keep <- rep(TRUE, length(ge))
   for (it in 1:20) {
@@ -1487,14 +1639,75 @@ nb_trend_params <- function(bm, ge) {
     if (sum(keep) < 100L) return(NULL)
     if (sum(log(co / old)^2) < 1e-6) break
   }
+  c(co, 1)
+}
+
+# Power trend: returns c(a0, a1, b), or NULL if the fit fails.
+trend_params <- function(bm, ge) {
+  if (length(ge) < 100L) return(NULL)
+  b1 <- trend_params_b1(bm, ge)
+  starts <- list(c(if (is.null(b1)) c(log(0.1), log(1)) else log(b1[1:2]), 0), c(log(0.05), log(5), log(1.3)),
+                 c(log(0.1), log(1), log(0.7)))
+  keep <- rep(TRUE, length(ge)); co <- NULL
+  for (it in 1:30) {
+    obj <- function(p) sum(trend_unit_dev(ge[keep], exp(p[1]) + exp(p[2]) * bm[keep]^(-exp(p[3]))))
+    fits <- lapply(starts, function(p) tryCatch(stats::optim(p, obj, method = "Nelder-Mead",
+                                                              control = list(maxit = 5000, reltol = 1e-12)), error = function(e) NULL))
+    fits <- Filter(function(z) !is.null(z) && is.finite(z$value) && all(is.finite(z$par)), fits)
+    if (!length(fits)) return(NULL)
+    best <- fits[[which.min(vapply(fits, function(z) z$value, numeric(1)))]]
+    co <- exp(best$par); f <- trend_at(co, bm)
+    nk <- is.finite(f) & f > 0 & ge / f > 1e-4 & ge / f < 15
+    if (sum(nk) < 100L) return(NULL)
+    if (identical(nk, keep)) break
+    keep <- nk; starts[[1]] <- best$par
+  }
   co
 }
-nb_trend_at <- function(co, x) co[1] + co[2] / x
-nb_trend_deviance <- function(bm, ge) {
-  co <- nb_trend_params(bm, ge)
+
+# Total unit deviance of the gene-wise dispersions about the fitted power trend.
+trend_deviance <- function(bm, ge) {
+  co <- trend_params(bm, ge)
   if (is.null(co)) return(NA_real_)
-  f <- nb_trend_at(co, bm); d <- sum(ge / f - log(ge / f) - 1)
+  d <- sum(trend_unit_dev(ge, trend_at(co, bm)))
   if (is.finite(d)) d else NA_real_
+}
+
+# Fits the power trend to one DESeq2 view and installs it (DESeq2 then sets the
+# prior variance for the MAP step). The b = 1 fit is computed alongside and both
+# are recorded (Table_Dispersion_Trends.csv): the deviance gain of the free
+# exponent, on the PASs inside the outlier window of both fits, documents how
+# far each view departs from NB1 + NB2. If the power fit fails, DESeq2's
+# parametric trend is used and this is recorded.
+dispersion_trend_rows <- list()
+fit_view_trend <- function(dds, dataset_name, record = TRUE) {
+  mc <- S4Vectors::mcols(dds); bm <- mc$baseMean; ge <- mc$dispGeneEst
+  use <- is.finite(ge) & ge >= 1e-6 & is.finite(bm) & bm > 0
+  co <- trend_params(bm[use], ge[use]); c1 <- trend_params_b1(bm[use], ge[use])
+  if (is.null(co)) {
+    message("[", dataset_name, "] power trend failed; DESeq2's parametric trend used instead")
+    dds <- DESeq2::estimateDispersionsFit(dds, fitType = "parametric"); form <- "parametric (power fit failed)"
+  } else {
+    trend <- function(q) co[1] + co[2] * q^(-co[3])
+    attr(trend, "coefficients") <- c(a0 = co[1], a1 = co[2], b = co[3]); attr(trend, "fitType") <- "power"
+    DESeq2::dispersionFunction(dds) <- trend
+    form <- "power"
+    message(sprintf("[%s] power trend: a0 = %.4f, a1 = %.3f, b = %.3f", dataset_name, co[1], co[2], co[3]))
+  }
+  if (record) {
+    gain <- NA_real_; n_cmp <- NA_integer_
+    if (!is.null(co) && !is.null(c1)) {
+      y <- ge[use]; x <- bm[use]; fp <- trend_at(co, x); f1 <- trend_at(c1, x)
+      w <- y / fp > 1e-4 & y / fp < 15 & y / f1 > 1e-4 & y / f1 < 15
+      gain <- sum(trend_unit_dev(y[w], f1[w])) - sum(trend_unit_dev(y[w], fp[w])); n_cmp <- sum(w)
+    }
+    dispersion_trend_rows[[dataset_name]] <<- data.frame(Dataset = dataset_name, Trend_used = form, PAS_used = sum(use),
+      a0 = if (is.null(co)) NA_real_ else co[1], a1 = if (is.null(co)) NA_real_ else co[2], b = if (is.null(co)) NA_real_ else co[3],
+      a0_b1 = if (is.null(c1)) NA_real_ else c1[1], a1_b1 = if (is.null(c1)) NA_real_ else c1[2],
+      Deviance_gain_free_b = gain, PAS_compared = n_cmp)
+    save_csv(dplyr::bind_rows(dispersion_trend_rows), file.path(summary_table_dir, "Table_Dispersion_Trends.csv"))
+  }
+  dds
 }
 
 # Pareto knee, the regime-method rule: keep the Pareto front of (cost, good)
@@ -1552,12 +1765,12 @@ evs_cutoff_k <- function(count_matrix, coldata, track_key = "vst_evs", record = 
   r_untrt <- cond_rank(colnames(norm)[coldata$condition == "untrt"])
 
   use <- is.finite(ge) & ge >= 1e-6 & is.finite(bm) & bm > 0
-  d_all <- nb_trend_deviance(bm[use], ge[use])
+  d_all <- trend_deviance(bm[use], ge[use])
   min_set <- 500L                                   # each side needs enough PASs for a stable trend
   score <- function(k) {
     le <- evs_le_mask(r_trt, r_untrt, k, nrow(norm))[use]
     if (sum(le) < min_set || sum(!le) < min_set) return(NA_real_)
-    s <- d_all - nb_trend_deviance(bm[use][le], ge[use][le]) - nb_trend_deviance(bm[use][!le], ge[use][!le])
+    s <- d_all - trend_deviance(bm[use][le], ge[use][le]) - trend_deviance(bm[use][!le], ge[use][!le])
     if (is.finite(s)) s else NA_real_
   }
   if (!is.finite(d_all)) stop("[", label, "] dispersion-trend fit for all PASs failed; cannot choose k by the trend.")
@@ -1580,9 +1793,8 @@ evs_cutoff_k <- function(count_matrix, coldata, track_key = "vst_evs", record = 
   {
     # Trends at the peak; each usable PAS is good (delta > 0) or cost (delta < 0).
     le_pk <- evs_le_mask(r_trt, r_untrt, k_peak, nrow(norm))[use]
-    pL <- nb_trend_params(bm[use][le_pk], ge[use][le_pk]); pR <- nb_trend_params(bm[use][!le_pk], ge[use][!le_pk])
+    pL <- trend_params(bm[use][le_pk], ge[use][le_pk]); pR <- trend_params(bm[use][!le_pk], ge[use][!le_pk])
     if (is.null(pL) || is.null(pR)) stop("[", label, "] trend fit at the peak failed; cannot build the Pareto front.")
-    trend_at <- nb_trend_at
     gdev <- function(y, f) y / f - log(y / f) - 1
     delta <- gdev(ge[use], trend_at(pR, bm[use])) - gdev(ge[use], trend_at(pL, bm[use]))
     entry <- evs_entry_rank(r_trt, r_untrt, nrow(norm))[use]   # k at which the PAS enters the Leading Edge
@@ -1715,7 +1927,8 @@ build_eigenvector_split <- function(count_matrix, coldata, track_key, record = T
   )
 }
 
-run_core_analysis <- function(count_mat, coldata, dataset_name, annot_df, write_full = TRUE, ape_prior_scale = NULL) {
+run_core_analysis <- function(count_mat, coldata, dataset_name, annot_df, write_full = TRUE, ape_prior_scale = NULL,
+                              ash_g = NULL) {
   design_formula <- make_design_formula(coldata)
 
   dds <- DESeq2::DESeqDataSetFromMatrix(
@@ -1731,8 +1944,8 @@ run_core_analysis <- function(count_mat, coldata, dataset_name, annot_df, write_
 
   dds <- DESeq2::estimateSizeFactors(dds)
   dds <- DESeq2::estimateDispersionsGeneEst(dds)
-  # NB1 + NB2 dispersion trend (a0 + a1 / mean), fitted to this view's own PASs.
-  dds <- DESeq2::estimateDispersionsFit(dds, fitType = "parametric")
+  # Power dispersion trend (a0 + a1 * mean^-b), fitted to this view's own PASs.
+  dds <- fit_view_trend(dds, dataset_name, record = write_full)
   dds <- DESeq2::estimateDispersionsMAP(dds)
   dds <- DESeq2::nbinomWaldTest(dds, betaPrior = FALSE)
 
@@ -1814,10 +2027,27 @@ run_core_analysis <- function(count_mat, coldata, dataset_name, annot_df, write_
     ape_source <- "shared prior from the Original"
   }
   message(sprintf("[%s] apeglm prior scale (natural-log LFC) = %.4f (%s)", dataset_name, ape_scale_used, ape_source))
+
+  # ashr on DESeq2's MLE log2 fold changes and standard errors (as in
+  # lfcShrink(type = "ashr")). The Original fits the mixture prior; the Leading
+  # Edge and Remainder reuse it unchanged.
+  ok_ash <- is.finite(res$log2FoldChange) & is.finite(res$lfcSE) & res$lfcSE > 0
+  ash_fit <- if (is.null(ash_g)) {
+    ashr::ash(res$log2FoldChange[ok_ash], res$lfcSE[ok_ash], mixcompdist = "normal", method = "shrink")
+  } else {
+    ashr::ash(res$log2FoldChange[ok_ash], res$lfcSE[ok_ash], mixcompdist = "normal", method = "shrink", g = ash_g, fixg = TRUE)
+  }
+  lfc_ashr <- rep(NA_real_, nrow(res)); lfc_ashr[ok_ash] <- ashr::get_pm(ash_fit)
+  names(lfc_ashr) <- rownames(res)
+  ash_g_used <- ashr::get_fitted_g(ash_fit)
+  ash_null <- sum(ash_g_used$pi[ash_g_used$sd == 0])
+  ash_sd <- sqrt(sum(ash_g_used$pi * ash_g_used$sd^2))
   if (write_full) {
-    ape_prior_rows[[dataset_name]] <<- data.frame(Dataset = dataset_name, Prior_scale_ln = ape_scale_used,
-                                                  Prior_scale_log2 = ape_scale_used / log(2), Source = ape_source)
-    save_csv(do.call(rbind, ape_prior_rows), file.path(summary_table_dir, "Table_apeglm_Prior.csv"))
+    ape_prior_rows[[dataset_name]] <<- data.frame(Dataset = dataset_name, Source = ape_source,
+      apeglm_prior_scale_ln = ape_scale_used, apeglm_prior_scale_log2 = ape_scale_used / log(2),
+      ashr_null_weight = ash_null, ashr_prior_sd_log2 = ash_sd, ashr_components = sum(ash_g_used$pi > 1e-6),
+      Primary_shrinkage = SHRINK_METHOD)
+    save_csv(do.call(rbind, ape_prior_rows), file.path(summary_table_dir, "Table_Shrinkage_Prior.csv"))
   }
 
   shr_df <- as.data.frame(shr)
@@ -1831,6 +2061,9 @@ run_core_analysis <- function(count_mat, coldata, dataset_name, annot_df, write_
   )
 
   colnames(res_df)[colnames(res_df) == "log2FoldChange_shrunk"] <- "lfc_shrunk"
+  res_df$lfc_apeglm <- res_df$lfc_shrunk
+  res_df$lfc_ashr <- unname(lfc_ashr[res_df$feature_id])
+  if (identical(SHRINK_METHOD, "ashr")) res_df$lfc_shrunk <- res_df$lfc_ashr   # lfc_shrunk = primary shrinkage
 
   hc_p_threshold_dataset <- safe_hc_thresh(
     res_df$empirical_p,
@@ -1896,7 +2129,7 @@ run_core_analysis <- function(count_mat, coldata, dataset_name, annot_df, write_
   # Final decision flags. DESeq2 ordinary/greaterAbs/lessAbs p-values are
   # kept separate from empirical-null p-values. The manuscript Standard effect
   # combines the ordinary DESeq2 Wald/BH result with the prespecified effect
-  # reporting boundary applied to the apeglm-shrunken LFC.
+  # reporting boundary applied to the shrunken LFC.
   finite_lfc <- !is.na(res_df$lfc_shrunk) & is.finite(res_df$lfc_shrunk)
   abs_shrunk_lfc <- abs(res_df$lfc_shrunk)
 
@@ -1904,6 +2137,10 @@ run_core_analysis <- function(count_mat, coldata, dataset_name, annot_df, write_
     abs_shrunk_lfc >= lfc_boundary &
     !is.na(res_df$padj) &
     res_df$padj < BH_FDR_STANDARD
+  # Standard under each shrinkage method (reporting only; standard_flag is the primary).
+  std_with <- function(l) is.finite(l) & abs(l) >= lfc_boundary & !is.na(res_df$padj) & res_df$padj < BH_FDR_STANDARD
+  res_df$standard_flag_apeglm <- std_with(res_df$lfc_apeglm)
+  res_df$standard_flag_ashr <- std_with(res_df$lfc_ashr)
 
   res_df$strong_cnh_flag <- finite_lfc &
     abs_shrunk_lfc >= lfc_boundary &
@@ -2106,6 +2343,7 @@ run_core_analysis <- function(count_mat, coldata, dataset_name, annot_df, write_
   # Full per-PAS results for this view (every PAS tested, not only significant ones), so any
   # threshold can be compared exactly afterwards. Output only; no call depends on it.
   full_cols <- intersect(c("dataset_name", "feature_id", "gene_symbol", "baseMean", "log2FoldChange", "lfc_shrunk",
+                           "lfc_apeglm", "lfc_ashr", "standard_flag_apeglm", "standard_flag_ashr",
                            "pvalue", "padj", "resGA_padj", "resLA_padj", "empirical_p", "HBFSS",
                            "standard_flag", "strong_cnh_flag", "weak_significant_flag", "hbfss_flag"), names(final_df))
   if (write_full) {
@@ -2120,7 +2358,8 @@ run_core_analysis <- function(count_mat, coldata, dataset_name, annot_df, write_
     base_mean_vec = base_mean_vec,
     hc_p_threshold = hc_p_threshold_dataset,
     hbfss_threshold = hbfss_threshold_dataset,
-    ape_prior_scale = ape_scale_used
+    ape_prior_scale = ape_scale_used,
+    ash_g = ash_g_used
   )
 }
 
@@ -2340,7 +2579,7 @@ plot_final_volcano <- function(df, dataset_name, short_title = NULL, label_genes
     ) +
     labs(
       title = plot_title,
-      x = "apeglm shrunken log2FC",
+      x = paste(SHRINK_LABEL, "shrunken log2FC"),
       y = expression(-log[10]("Empirical p")),
       caption = compact_caption(count_text, width = 96)
     ) +
@@ -2409,13 +2648,15 @@ plot_final_volcano <- function(df, dataset_name, short_title = NULL, label_genes
 # =============================================================================
 # EVS c1 / c2 FIGURES (descriptive; do not change any call or count)
 # For each comparison and EVS track, using that track's own PC1 rankings and k:
-#   c1 = boundary of the Remainder (outside the top k in both conditions).
-#   c2 = per condition, where PASs (walking down that condition's |PC1|
-#        ranking) switch to clearly fitting the Leading Edge dispersion trend:
+#   c1 = boundary of the Remainder: the circle of radius R_k (circle shape) or
+#        the box outside the top k in both conditions (square shape).
+#   c2 = where PASs switch to clearly fitting the Leading Edge dispersion trend:
 #        each PAS scores 1 if its gene-wise dispersion fits the Leading Edge
-#        dispersion trend better than the Remainder dispersion trend (lower gamma
-#        deviance), else 0; a three-segment least-squares fit gives c2 as the
-#        first breakpoint. SEQUENCE_C2_THETA=<share> uses a threshold instead.
+#        trend better than the Remainder trend (lower gamma deviance), else 0;
+#        walking down the ranking (the combined score for the circle, each
+#        condition's |PC1| rank for the square), a three-segment least-squares
+#        fit gives c2 as the first breakpoint. SEQUENCE_C2_THETA=<share> uses a
+#        threshold instead.
 #   Regions: Remainder (inside c1), Divergence (inside c2 in both conditions,
 #   not Remainder), Leading Edge regime outside c2 (joint / disjoint).
 # Outputs: Combined_Figures/EVS_c1_c2/*.png (in the figures ZIP),
@@ -2432,9 +2673,9 @@ record_figure_failure <- function(step, e) {
 }
 
 c1c2_trend_fit <- function(bm, ge) {
-  co <- nb_trend_params(bm, ge)
+  co <- trend_params(bm, ge)
   if (is.null(co)) stop("dispersion-trend fit failed for the c1/c2 figure")
-  function(q) nb_trend_at(co, q)
+  function(q) trend_at(co, q)
 }
 
 c1c2_three_segments <- function(f, n_grid = 400L, min_len = 50L) {
@@ -2604,7 +2845,8 @@ run_one_evs_track <- function(comparison_name, track_key, count_matrix, coldata,
 
   message(
     "EVS track ", unname(track_short[track_key]),
-    ": top-", evs$fit_trt$top_n_used, " selected independently from each condition PC1 eigenvector (", EVS_K_METHOD, "); downstream Lead/Rem DESeq2 analyses use the corresponding raw-count subsets."
+    ": k = ", evs$fit_trt$top_n_used, " (", EVS_K_METHOD, ", ", EVS_SHAPE, "); Leading Edge ", length(evs$leading_edge_ids),
+    " PASs, Remainder ", length(evs$remainder_ids), "; Lead/Rem DESeq2 analyses use the raw-count subsets."
   )
 
   dataset_list <- list(
@@ -2634,8 +2876,8 @@ run_one_evs_track <- function(comparison_name, track_key, count_matrix, coldata,
   if (!identical(track_key, ORIGINAL_TRACK)) analysis_dataset_list$raw_dataset <- NULL
 
   analysis_results <- list()
-  shared_scale <- NULL
-  # The Original runs first so its adaptive apeglm prior can be shared with the EVS views.
+  shared_scale <- NULL; shared_g <- NULL
+  # The Original runs first so its apeglm and ashr priors can be shared with the EVS views.
   for (nm in c(intersect("raw_dataset", names(analysis_dataset_list)), setdiff(names(analysis_dataset_list), "raw_dataset"))) {
     dataset_name <- paste(comparison_name, unname(track_short[track_key]), nm, sep = "_")
     fit <- run_core_analysis(
@@ -2643,9 +2885,11 @@ run_one_evs_track <- function(comparison_name, track_key, count_matrix, coldata,
       coldata = coldata,
       dataset_name = dataset_name,
       annot_df = annot_df,
-      ape_prior_scale = if (!identical(nm, "raw_dataset")) shared_scale else NULL
+      ape_prior_scale = if (!identical(nm, "raw_dataset")) shared_scale else NULL,
+      ash_g = if (!identical(nm, "raw_dataset")) shared_g else NULL
     )
     if (identical(nm, "raw_dataset") && is.finite(fit$ape_prior_scale)) shared_scale <- fit$ape_prior_scale
+    if (identical(nm, "raw_dataset")) shared_g <- fit$ash_g
 
     analysis_results[[nm]] <- list(
       dds = fit$dds,
@@ -2751,6 +2995,8 @@ export_comparison_manuscript_tables <- function(comparison_name) {
       Analysis = analysis_label,
       PAS_tested = nrow(df),
       Std = sum(df$standard_flag, na.rm = TRUE),
+      Std_apeglm = sum(df$standard_flag_apeglm, na.rm = TRUE),
+      Std_ashr = sum(df$standard_flag_ashr, na.rm = TRUE),
       Strong = sum(df$strong_cnh_flag, na.rm = TRUE),
       Weak = sum(df$weak_significant_flag, na.rm = TRUE),
       HBFSS = sum(df$hbfss_flag, na.rm = TRUE),
@@ -2794,7 +3040,7 @@ export_comparison_manuscript_tables <- function(comparison_name) {
         PAS = pas,
         Gene = gene,
         Direction = as.character(sig$regulation_direction),
-        Apeglm_LFC = as.numeric(sig$lfc_shrunk),
+        Shrunken_LFC = as.numeric(sig$lfc_shrunk),
         Std_p = as.numeric(sig$pvalue),
         Std_BH = as.numeric(sig$padj),
         Strong_p = as.numeric(sig$resGA_pvalue),
@@ -2815,7 +3061,7 @@ export_comparison_manuscript_tables <- function(comparison_name) {
       )
 
       sig_out <- sig_out[
-        order(sig_out$EmpP, -sig_out$HBFSS, -abs(sig_out$Apeglm_LFC), na.last = TRUE),
+        order(sig_out$EmpP, -sig_out$HBFSS, -abs(sig_out$Shrunken_LFC), na.last = TRUE),
         ,
         drop = FALSE
       ]
@@ -2882,6 +3128,8 @@ build_overall_manuscript_summary <- function() {
         Analysis = analysis_view_label(track_key, dataset_key),
         PAS_tested = nrow(df),
         Std = sum(df$standard_flag, na.rm = TRUE),
+        Std_apeglm = sum(df$standard_flag_apeglm, na.rm = TRUE),
+        Std_ashr = sum(df$standard_flag_ashr, na.rm = TRUE),
         Strong = sum(df$strong_cnh_flag, na.rm = TRUE),
         Weak = sum(df$weak_significant_flag, na.rm = TRUE),
         HBFSS = sum(df$hbfss_flag, na.rm = TRUE),
@@ -2895,57 +3143,22 @@ build_overall_manuscript_summary <- function() {
 }
 
 write_methods_note <- function() {
-  methods_text <- c(
-    "# Manuscript Methods",
-    "",
-    "## Study unit and comparisons",
-    "The analytical unit was the polyadenylation-site (PAS) feature defined by OrigID in the WTTS-Seq raw-count matrix. PASs were retained as separate observations throughout differential testing and gene symbols were retained as annotation. Four comparisons were analyzed: RT0 versus ZT6, RT2 versus ZT8, RT4 versus ZT10, and RT8 versus ZT14. Within each pairwise comparison, PASs with zero counts across every treatment and control sample were removed before EVS and differential-expression analysis; all remaining nonzero PASs were retained.",
-    "",
-    "## Eigenvector splitting",
-    sprintf("PASs were ranked on the DESeq2 variance-stabilizing transformation (blind) of the full comparison matrix. In pareto mode k was chosen from this ranking (the knee of the cumulative good-versus-cost Pareto front, where good and cost PASs fit the Leading Edge or Remainder dispersion trend better at the trend peak). Within each condition, prcomp was applied to the transposed feature-by-sample matrix with centering and without scaling. PASs were ranked by absolute PC1 loading within each condition, with k = %s. Ranks were put on a common normal scale, z = qnorm(1 - (rank - 0.5) / (2N)); with the %s shape the Leading Edge was %s, and all other PASs formed the Remainder. The Original, Leading Edge and Remainder were each analysed with DESeq2 (own size factors and gene-wise dispersions, DESeq2's parametric dispersion trend a0 + a1/mean fitted to the view's own PASs, i.e. variance = mean + a1*mean (NB1) + a0*mean^2 (NB2), so the Leading Edge and Remainder each get their own NB1/NB2 balance; BH within the view); the Leading Edge and Remainder were shrunk with the apeglm prior estimated on the Original of the same comparison.", if (identical(EVS_K_METHOD, "pareto")) "k* (chosen per comparison by the Pareto knee; Table_EVS_Trend_K.csv)" else format(top_n_target), EVS_SHAPE,
-            if (identical(EVS_SHAPE, "circle")) "every PAS with sqrt(z_trt^2 + z_untrt^2) at or beyond the radius of rank k" else "the union of the two conditions' top-k sets"),
-    paste0("PASs present in both condition-specific top-loading sets were classified as Joint; PASs present in only one set were classified as Disjoint for that condition. Joint plus both Disjoint sets formed the Leading Edge, and all other PASs formed the Remainder. EVS defined PAS membership only. Downstream DESeq2 analyses received the corresponding raw-count subset and estimated normalization and dispersion parameters within that analysis view. The reported views were ", paste(analysis_view_levels, collapse = ", "), "."),
-    "",
-    "## DESeq2 model and log2 fold-change shrinkage",
-    "Each analysis view was modeled independently with DESeq2 using a negative-binomial generalized linear model with design ~ condition and ZT/untrt as the reference. DESeq2 estimated median-of-ratios size factors, gene-wise dispersions, the mean-dispersion relationship, final dispersions, and Wald statistics for the RT/trt coefficient. Log2 fold changes were then shrunken with apeglm. The Original used apeglm's adaptive prior (heavy-tailed Cauchy, scale estimated from its own MLE fold changes and standard errors); the Leading Edge and Remainder of the same comparison used that same prior (one prior estimated from all PASs; apeAdapt = FALSE with the Original's prior scale), so a PAS's shrinkage did not depend on which EVS subset it was assigned to. The apeglm-shrunken log2 fold change was the reported effect estimate, the effect term in HBFSS, the direction indicator, and the x-coordinate for all significance figures.",
-    "",
-    "## Standard effect",
-    sprintf("The Standard effect used the ordinary two-sided DESeq2 Wald p-value with Benjamini-Hochberg adjustment at FDR %.2f and the prespecified manuscript effect boundary on the apeglm-shrunken estimate. A PAS was reported as Standard when padj < %.2f and |apeglm LFC| >= %.1f. The ordinary DESeq2 Wald p-value/padj were retained separately from the empirical-null p-value used for HBFSS.", BH_FDR_STANDARD, BH_FDR_STANDARD, lfc_boundary),
-    "",
-    "## Strong (decoupled) composite-null effect",
-    sprintf("Strong (decoupled) effects were tested with DESeq2 results(..., lfcThreshold=%.1f, altHypothesis='greaterAbs'), followed by Benjamini-Hochberg adjustment at FDR %.2f. Reported Strong PASs additionally had |apeglm LFC| >= %.1f so the plotted/reported shrunken effect remained outside the stated effect boundary.", lfc_boundary, BH_FDR_STRONG, lfc_boundary),
-    "",
-    "## Weak composite-null effect",
-    sprintf("Weak-effect support was tested with DESeq2 results(..., lfcThreshold=%.1f, altHypothesis='lessAbs'). Weak-CNH support required Benjamini-Hochberg adjusted p-value < %.2f and |apeglm LFC| < %.1f. A lessAbs rejection alone was not reported as differential expression. A PAS was reported as final Weak only when the same sub-boundary PAS also passed HBFSS.", lfc_boundary, BH_FDR_WEAK, lfc_boundary),
-    "",
-    "## Empirical-null calibration, higher criticism, and HBFSS",
-    "The ordinary DESeq2 Wald statistics were supplied to fdrtool with statistic='normal' to estimate an empirical null distribution and empirical p-values. These empirical p-values were distinct from the ordinary DESeq2 Wald p-values and from the greaterAbs/lessAbs p-values. Higher criticism was applied to the empirical p-values with fdrtool::hc.thresh to obtain the dataset-specific HCp threshold.",
-    sprintf("For each PAS, HBFSS = |apeglm-shrunken LFC| x [-log10(empirical p)]. With c=%.1f, Htau = -log10(HCp) x c. A PAS was HBFSS-significant when HBFSS > Htau. HBFSS significance did not use a DESeq2 adjusted-p-value gate.", lfc_boundary),
-    "",
-    "## Overlap",
-    "Overlap was the number of unique HBFSS-significant PASs that also satisfied at least one DESeq2 criterion (Standard, Strong, or Weak-CNH). Overlap was a comparison quantity, not a separate significance test. Because final Weak required HBFSS, every final Weak PAS contributed to the overlap set.",
-    "",
-    "## PCA comparison after eigenvector splitting",
-    "PCA comparison figures used the same matrix that defined EVS: the full-comparison variance-stabilized matrix. No additional log transformation or post-split re-normalization was applied. Original, Leading Edge, and Remainder were compared within the same preprocessing scale. For each view, the full PCA eigenspectrum was used to calculate the percentage of total variance explained by PC1 and PC2. PC1 eigenvalue retention was calculated as the first eigenvalue of the view divided by the first eigenvalue of the corresponding Original matrix. Original-PC1 loading energy captured by a feature subset was calculated as the sum of squared Original PC1 loadings for that subset divided by the sum of squared Original PC1 loadings for all PASs. Leading Edge and Remainder loading-energy fractions were required to sum to 100%. Treatment-control separation was summarized in the PC1-PC2 plane as centroid distance divided by pooled within-group root-mean-square distance. PCA panels reported PAS count, PC1 explained variance, PC1 eigenvalue retention, Original-PC1 loading-energy fraction, and the separation ratio.",
-    "",
-    "## Volcano figures and tables",
-    sprintf("All significance volcanoes used the HBFSS plotting coordinates: apeglm-shrunken log2 fold change on the x-axis and -log10(empirical-null p) on the y-axis. Standard DESeq2, Strong greaterAbs, and Weak lessAbs significance were determined from their own DESeq2 p-values and BH-adjusted p-values, then their markers were projected onto these common HBFSS coordinates only for visual comparison. The HBFSS boundary y=Htau/|LFC| and HCp reference were drawn on the same axes. The same key was used throughout: Std = green diamond, Strong = red square, Weak = blue triangle, HBFSS = purple star. Multiple method markers were superimposed at the same PAS coordinate. LessAbs-only PASs remained background. Each volcano reported the number of significant PASs for Std, Strong, Weak, HBFSS, and their HBFSS/DESeq2 overlap and labeled at most %d final significant PASs.", n_top_labels_volcano),
-    "Each comparison/view folder contained one significant-PAS table and one method-count table. Significant-PAS tables contained only the union of final Standard, Strong, Weak, and HBFSS discoveries and reported the DESeq2 p-values/BH-adjusted p-values used by the applicable DESeq2 tests together with empirical p, HBFSS, HCp, Htau, apeglm LFC, and explicit method indicators.",
-    "",
-    "## 3'aTWAS ortholog overlap",
-    "Human 3'aTWAS gene symbols were mapped to rat gene symbols by combining database-supported babelgene human-to-rat ortholog mappings (top=FALSE) with direct case-insensitive symbol-equivalent matches present in the WTTS annotation. For every comparison and analysis view, mapped TWAS orthologs were intersected with Standard, Strong, Weak, and HBFSS WTTS discoveries. Concise TWAS tables reported the human TWAS symbol, rat ortholog, total TWAS records, distinct TWAS transcript count, TWAS multi-transcript/APA status, total WTTS PAS count, WTTS multi-PAS/APA status, significant WTTS PAS identifiers, significant multi-PAS status, and the method(s) and analysis view in which significance was observed.",
-    "",
-    "## Additional analyses",
-    sprintf("Validation, alternative polyadenylation, 3'aTWAS enrichment and the time-course model ran after all results above and did not change them. Every validation re-analysis repeated the complete procedure on its own counts (VST ranking, k by the %s method, %s split, parametric dispersion trend, apeglm, BH) with nothing reused from the observed data. (1) Simulation: negative-binomial counts were drawn from the fitted means, size factors and dispersion trends (with their prior variances) of %s, with a shared animal-level effect for PASs of the same gene; scenarios: no true changes; 6%% of PASs changed (|log2FC| 0.5, 1 and 2, 2%% each) with one dispersion population, with the Leading Edge and Remainder trends, with continuous dispersion heterogeneity, and with two random dispersion populations plus a latent factor unrelated to dispersion that dominates PC1; %d data sets per scenario. Empirical FDR was the mean false discovery proportion of the Standard call, with an empirical-Bernstein 95%% interval; power was the share of true changes called. (2) Real-data null: wild-type mouse liver 3' mRNA-seq (GSE151173), six animals at each of six time points, split 3 vs 3 within one time point (10 splits per time point), so every call is false. (3) Stability: every leave-one-animal-out-per-group subset (25 per comparison) was re-analysed; k, Leading Edge overlap (Jaccard) and the share of full-data Standard calls reproduced were recorded.", EVS_K_METHOD, EVS_SHAPE, SIM_BASE, SIM_REPS),
-    sprintf("Alternative polyadenylation: gene units were gene symbol, chromosome and strand, with PASs ordered 5' to 3' by peak position. Relative PAS usage was tested with edgeR quasi-likelihood GLMs (robust dispersion) with offsets from the Original DESeq2 size factors and diffSpliceDGE (gene-level Simes, BH). The two most used PASs of each gene (mean normalized count >= %d each) formed a proximal/distal pair; RED = treatment log2FC of the distal minus the proximal PAS, tested by the gene-level diffSpliceDGE test of the pair, BH < %.2f; RED > 0 is a distal shift (longer 3' end), RED < 0 a proximal shift.", APA_MIN_MEAN, APA_FDR),
-    "3'aTWAS enrichment: per comparison, Firth logistic regression (logistf, profile-likelihood intervals) of a gene-level outcome on 3'aTWAS ortholog status, adjusted for log1p(PASs per gene) and log1p(mean count). Outcomes: differential APA (gene Simes FDR < 0.10) and a Standard abundance call at any PAS of the gene, Original and VSTEVS, on the same gene background (genes with a human ortholog). BH across all tests.",
-    sprintf("Time course: all 40 animals in one DESeq2 model, ~ time + condition + time:condition, with DESeq2's parametric dispersion trend. The recovery effect at each time was the Wald test of the condition effect at that time; the time-varying effect was the likelihood-ratio test against ~ time + condition; BH < %.2f.", BH_FDR_STANDARD),
-    "",
-    "## Output organization",
-    "Original (No EVS), VSTEVS Lead, and VSTEVS Rem were written to separate folders within each comparison for view-specific tables. Manuscript figures were organized as comparison-level panels so related volcano, PCA/EVS, and 3'aTWAS results could be reviewed side by side without redundant individual images. The curated figure archive SEQUENCE_ALL_FIGURES.zip contained manuscript PNG panels only. The separate archive SEQUENCE_ALL_TABLES.zip contained the overall differential-expression method-count table, quantitative EVS/PCA evidence table, one all-view significant-PAS table and method-count table for each comparison, and the combined 3'aTWAS PAS-, gene-, and method-summary tables."
-  )
-
-  writeLines(methods_text, file.path(output_dir, "Methods_Manuscript.md"), useBytes = TRUE)
+  # The manuscript Methods (MANUSCRIPT_METHODS, top of this file), then the
+  # settings and k of this run.
+  k_tab <- file.path(summary_table_dir, "Table_EVS_Trend_K.csv")
+  k_lines <- if (file.exists(k_tab)) {
+    kt <- utils::read.csv(k_tab)
+    sprintf("- %s: k* = %s (fit-gain peak %s), Leading Edge %s of %s PASs", kt$Comparison,
+            format(kt$k_star, big.mark = ","), format(kt$k_peak, big.mark = ","),
+            format(kt$Leading_Edge, big.mark = ","), format(kt$PAS, big.mark = ","))
+  } else sprintf("- k = %s per condition (fixed reference)", format(top_n_target, big.mark = ","))
+  run_lines <- c("", "# Settings of this run", "",
+                 paste0("- Build: ", PIPELINE_BUILD),
+                 paste0("- k method: ", EVS_K_METHOD, "; Leading Edge shape: ", EVS_SHAPE, "; primary shrinkage: ", SHRINK_METHOD),
+                 sprintf("- Standard BH < %.2f, Strong BH < %.2f, Weak BH < %.2f; |shrunken LFC| boundary %.1f; HC alpha0 %.2f",
+                         BH_FDR_STANDARD, BH_FDR_STRONG, BH_FDR_WEAK, lfc_boundary, HC_ALPHA0),
+                 k_lines)
+  writeLines(c(MANUSCRIPT_METHODS, run_lines), file.path(output_dir, "Methods_Manuscript.md"), useBytes = TRUE)
   invisible(TRUE)
 }
 
@@ -3779,7 +3992,7 @@ collect_twas_analysis_results <- function() {
         PAS = pas,
         WTTS_Gene = as.character(df$gene_symbol),
         gene_key = gene_key(df$gene_symbol),
-        Apeglm_LFC = suppressWarnings(as.numeric(df$lfc_shrunk)),
+        Shrunken_LFC = suppressWarnings(as.numeric(df$lfc_shrunk)),
         Std_p = suppressWarnings(as.numeric(df$pvalue)),
         Std_BH = suppressWarnings(as.numeric(df$padj)),
         Strong_p = suppressWarnings(as.numeric(df$resGA_pvalue)),
@@ -3833,7 +4046,7 @@ build_twas_overlap_pas_table <- function(all_results, twas_rat_meta) {
       WTTS_PAS_n,
       WTTS_APA = APA_multi_PAS,
       WTTS_DE_PAS = PAS,
-      Apeglm_LFC,
+      Shrunken_LFC,
       Std, Strong, Weak, HBFSS, Ovlp,
       Support,
       Std_BH,
@@ -4100,6 +4313,7 @@ save_twas_comparison_panels <- function(summary_table) {
 
 run_twas_overlap_analysis <- function() {
   twas_file <- resolve_existing_file(twas_file_candidates, "3'aTWAS file")
+  input_files_used[["3aTWAS"]] <<- twas_file
   message("Running final 3'aTWAS ortholog overlap: ", twas_file)
 
   twas <- read_twas_study(twas_file)
@@ -4134,7 +4348,7 @@ run_twas_overlap_analysis <- function() {
 # These stages run after the main analysis and the 3'aTWAS overlap. None of
 # them changes any call, count, table or figure produced above. Every stage
 # uses the pipeline's own rules (VST ranking, the selected k method and shape,
-# parametric dispersion trend, Standard = BH < 0.10 and |apeglm LFC| >= 1).
+# power dispersion trend, Standard = BH < 0.10 and |shrunken LFC| >= 1).
 #   Validation 1  Simulation: counts drawn from one comparison's fitted values
 #                 with known true changes; empirical FDR and power of the
 #                 Standard call, Original vs VSTEVS.             Figure V1
@@ -4230,7 +4444,7 @@ ensure_cran_package <- function(pkg) {
 # One complete re-analysis of a count matrix with the pipeline's own rules: VST
 # ranking, k by the selected method (fresh for this matrix; nothing is reused
 # from the observed data), EVS split by the selected shape, then the Original,
-# Leading Edge and Remainder DESeq2 analyses (parametric trend, apeglm, BH).
+# Leading Edge and Remainder DESeq2 analyses (power trend, shrinkage, BH).
 validation_reanalysis <- function(y, coldata, label, annot_df) {
   y <- coerce_raw_count_matrix_for_deseq2(y, context = label)
   y <- y[rowSums(y) > 0, , drop = FALSE]
@@ -4238,8 +4452,9 @@ validation_reanalysis <- function(y, coldata, label, annot_df) {
   keep <- c("feature_id", "baseMean", "log2FoldChange", "lfc_shrunk", "pvalue", "padj", "standard_flag")
   o <- run_core_analysis(evs$raw_dataset, coldata, paste(label, "Original"), annot_df, write_full = FALSE)
   sc <- if (is.finite(o$ape_prior_scale)) o$ape_prior_scale else NULL
-  fit <- function(m, nm) run_core_analysis(m, coldata, paste(label, nm), annot_df, write_full = FALSE, ape_prior_scale = sc)$results[, keep, drop = FALSE]
-  list(k = evs$fit_trt$top_n_used, le_ids = evs$leading_edge_ids, n_pas = nrow(y),
+  fit <- function(m, nm) run_core_analysis(m, coldata, paste(label, nm), annot_df, write_full = FALSE, ape_prior_scale = sc,
+                                           ash_g = o$ash_g)$results[, keep, drop = FALSE]
+  list(k = evs$fit_trt$top_n_used, le_ids = evs$leading_edge_ids, n_pas = nrow(y), dds0 = o$dds,
        Original = o$results[, keep, drop = FALSE],
        VSTEVS = rbind(fit(evs$leading_edge_dataset, "Lead"), fit(evs$remainder_dataset, "Rem")))
 }
@@ -4397,12 +4612,12 @@ plot_simulation_figure <- function(s) {
 }
 
 # ---- Validation 2: real-data null splits (GSE151173) ---------------------------
-external_liver_path <- function() {
-  cand <- c(Sys.getenv("SEQUENCE_EXTERNAL_LIVER", ""), file.path(repo_root, "data", "GSE151173_PAS_RAW_Table.txt.gz"),
-            file.path(repo_root, "GSE151173_PAS_RAW_Table.txt.gz"))
+external_path <- function(env, name) {
+  cand <- c(Sys.getenv(env, ""), file.path(repo_root, "data", name), file.path(repo_root, name))
   cand <- cand[nzchar(cand) & file.exists(cand)]
-  if (length(cand)) cand[1] else NA_character_
+  if (length(cand)) { input_files_used[[name]] <<- cand[1]; cand[1] } else NA_character_
 }
+external_liver_path <- function() external_path("SEQUENCE_EXTERNAL_LIVER", "GSE151173_PAS_RAW_Table.txt.gz")
 
 read_external_counts <- function(path, sample_pattern) {
   con <- gzfile(path); hdr <- strsplit(readLines(con, n = 1L), "\t", fixed = TRUE)[[1]]; close(con)
@@ -4441,10 +4656,12 @@ run_null_split_validation <- function() {
                                         data.frame(feature_id = rownames(x), gene_symbol = NA_character_)),
                   error = function(e) { extra_note("Null split ", j, " failed: ", conditionMessage(e)); NULL })
     if (is.null(r)) next
-    for (m in c("Original", "VSTEVS")) {
-      f <- r[[m]]; pv <- f$pvalue[is.finite(f$pvalue)]
+    cf <- tryCatch(comparator_fits(x[, sp$s], cd), error = function(e) { extra_note("Null split ", j, " comparators failed: ", conditionMessage(e)); list() })
+    fl <- c(list("Original (no EVS)" = r$Original, "VSTEVS" = r$VSTEVS), cf)
+    for (m in names(fl)) {
+      f <- fl[[m]]; pv <- f$pvalue[is.finite(f$pvalue)]
       rows[[length(rows) + 1L]] <- data.frame(Time = sp$t, Split = j, Group1 = paste(sp$g, collapse = ","),
-        Method = if (m == "Original") "Original (no EVS)" else "VSTEVS", k = r$k, PAS_tested = nrow(f),
+        Method = m, k = if (m %in% c("Original (no EVS)", "VSTEVS")) r$k else NA_integer_, PAS_tested = nrow(f),
         Standard_calls = sum(f$standard_flag %in% TRUE), BH_calls = sum(!is.na(f$padj) & f$padj < BH_FDR_STANDARD),
         Share_p_below_0.05 = mean(pv < 0.05))
     }
@@ -4802,7 +5019,7 @@ plot_twas_enrichment_figure <- function(d) {
 # 40-SAMPLE TIME-COURSE MODEL
 # =============================================================================
 # All 40 animals in one DESeq2 model, ~ time + condition + time:condition (time
-# = recovery time point, each with its own control group), parametric dispersion
+# = recovery time point, each with its own control group), power dispersion
 # trend as in the pairwise analyses. Per-time recovery effect: Wald test of the
 # condition effect at that time (main + interaction). Time-varying effect: LRT
 # of the full model against ~ time + condition. BH < 0.10 throughout.
@@ -4816,7 +5033,7 @@ run_time_course <- function() {
   dds <- DESeq2::DESeqDataSetFromMatrix(raw, colData = cd, design = ~ time + condition + time:condition)
   dds <- DESeq2::estimateSizeFactors(dds)
   dds <- DESeq2::estimateDispersionsGeneEst(dds)
-  dds <- DESeq2::estimateDispersionsFit(dds, fitType = "parametric")
+  dds <- fit_view_trend(dds, "TimeCourse_40_samples")
   dds <- DESeq2::estimateDispersionsMAP(dds)
   lrt <- DESeq2::nbinomLRT(dds, reduced = ~ time + condition)
   int <- as.data.frame(DESeq2::results(lrt, alpha = BH_FDR_STANDARD))
@@ -4902,6 +5119,335 @@ plot_time_course_figure <- function(tc, twas_keys) {
           "Figure_C1_Time_Course", 13.5, 7)
 }
 
+# =============================================================================
+# COMPARATOR METHODS, POOLED-VERSUS-SPLIT BOOTSTRAP, EXTERNAL VALIDATION
+# =============================================================================
+# None of these stages changes any call, count, table or figure above.
+#
+# Comparators (always run): DESeq2 with its default settings (DESeq(); own size
+#   factors, parametric trend, MAP dispersions, Wald test, independent filtering
+#   and Cook's flagging; the primary shrinkage with its own prior) and edgeR robust
+#   quasi-likelihood (TMM, robust empirical Bayes dispersions, QL F-test). Each
+#   gets the same Standard rule: BH < 0.10 and |LFC| >= 1 (shrunken LFC for DESeq2,
+#   edgeR's logFC, which has no shrinkage). Table_Comparator_Methods.csv.
+#
+# Pooled-versus-split bootstrap (with validation): does the data support two
+#   dispersion populations at all? Statistic: the largest fit gain
+#   D_all - D_LE - D_REM on the coarse k grid (step 250), the same quantity that
+#   chooses k. Null: one population. B data sets are simulated from the
+#   comparison's fitted Original model (DESeq2 fitted means, so true condition
+#   effects are kept; log dispersion = log trend(mean) + N(0, prior variance)),
+#   and each is re-ranked (VST, per-condition PC1) and re-scanned in full.
+#   p = (1 + #{T* >= T_obs}) / (B_ok + 1); at least 80% of replicates must
+#   succeed. EVS is reported either way. Table_Split_Bootstrap.csv.
+#
+# External validation (with validation): GSE100349 (rat WTTS-seq, Control vs
+#   OB, 4 vs 4; full analysis, all methods, k and the bootstrap test) and
+#   GSE151173 WT ZT14 vs ZT02 (6 vs 6 full analysis, and replication across
+#   disjoint halves of the animals: each method on half A; half B defines a
+#   reference independent of EVS, the PASs at BH < 0.10 in both DESeq2 default
+#   and edgeR). Tables Table_External_*.csv.
+# Settings: SEQUENCE_SPLIT_BOOT [19] bootstrap data sets per analysis (0 = skip),
+#   SEQUENCE_EXTERNAL [1], SEQUENCE_EXTERNAL_WTTS (GSE100349 table, default
+#   data/), SEQUENCE_REPLICATION_SPLITS [10].
+# =============================================================================
+SPLIT_BOOT <- extra_int("SEQUENCE_SPLIT_BOOT", 19L)
+EXTERNAL_ON <- !identical(Sys.getenv("SEQUENCE_EXTERNAL", "1"), "0")
+REPL_N <- extra_int("SEQUENCE_REPLICATION_SPLITS", 10L)
+split_boot_rows <- list()
+
+# ---- comparators ----------------------------------------------------------------
+comparator_fits <- function(y, coldata) {
+  y <- coerce_raw_count_matrix_for_deseq2(y, context = "comparator input")
+  y <- y[rowSums(y) > 0, , drop = FALSE]
+  cd <- coldata[colnames(y), , drop = FALSE]
+  std <- function(z) { z$standard_flag <- !is.na(z$padj) & z$padj < BH_FDR_STANDARD & is.finite(z$lfc_gate) &
+                         abs(z$lfc_gate) >= lfc_boundary; z }
+  dds <- DESeq2::DESeqDataSetFromMatrix(y, colData = cd, design = make_design_formula(cd))
+  dds <- suppressMessages(DESeq2::DESeq(dds, quiet = TRUE))
+  r <- DESeq2::results(dds, contrast = c("condition", "trt", "untrt"), alpha = BH_FDR_STANDARD)
+  sh <- tryCatch(DESeq2::lfcShrink(dds, coef = get_condition_coef(dds), type = SHRINK_METHOD, quiet = TRUE)$log2FoldChange,
+                 error = function(e) rep(NA_real_, nrow(r)))
+  X <- stats::model.matrix(make_design_formula(cd), cd)
+  d <- edgeR::calcNormFactors(edgeR::DGEList(counts = y), method = "TMM")
+  d <- edgeR::estimateDisp(d, X, robust = TRUE)
+  tt <- edgeR::topTags(edgeR::glmQLFTest(edgeR::glmQLFit(d, X, robust = TRUE), coef = ncol(X)), n = Inf, sort.by = "none")$table
+  list("DESeq2 default" = std(data.frame(feature_id = rownames(r), pvalue = r$pvalue, padj = r$padj,
+                                         log2FoldChange = r$log2FoldChange, lfc_gate = sh, stringsAsFactors = FALSE)),
+       "edgeR robust QL" = std(data.frame(feature_id = rownames(tt), pvalue = tt$PValue, padj = tt$FDR,
+                                          log2FoldChange = tt$logFC, lfc_gate = tt$logFC, stringsAsFactors = FALSE)))
+}
+
+run_comparators <- function() {
+  if (!requireNamespace("edgeR", quietly = TRUE)) stop("the Bioconductor package edgeR is not installed")
+  rows <- list()
+  for (cmp in as.character(comparison_table$comparison_name)) {
+    reg <- paper_registry[[registry_key(cmp, "vst_evs")]]
+    if (is.null(reg) || is.null(reg$analysis_results)) next
+    ar <- reg$analysis_results
+    o <- ar$raw_dataset$results
+    e <- rbind(ar$leading_edge_dataset$results[, c("feature_id", "padj", "standard_flag")],
+               ar$remainder_dataset$results[, c("feature_id", "padj", "standard_flag")])
+    o_std <- o$feature_id[o$standard_flag %in% TRUE]; e_std <- e$feature_id[e$standard_flag %in% TRUE]
+    fits <- comparator_fits(comparison_inputs[[cmp]]$count_matrix, reg$coldata)
+    add <- function(method, n, bh, sd) rows[[length(rows) + 1L]] <<- data.frame(
+      Comparison = cmp, Method = method, PAS_tested = n, BH_calls = length(bh), Standard = length(sd),
+      Standard_shared_with_Original = length(intersect(sd, o_std)), Standard_shared_with_EVS = length(intersect(sd, e_std)))
+    add("Original (no EVS)", nrow(o), o$feature_id[!is.na(o$padj) & o$padj < BH_FDR_STANDARD], o_std)
+    add("VSTEVS", nrow(e), e$feature_id[!is.na(e$padj) & e$padj < BH_FDR_STANDARD], e_std)
+    for (m in names(fits)) {
+      f <- fits[[m]]
+      add(m, nrow(f), f$feature_id[!is.na(f$padj) & f$padj < BH_FDR_STANDARD], f$feature_id[f$standard_flag])
+      con <- gzfile(file.path(output_dir, "Full_Results", paste0("Table_All_PAS_", cmp, "_", gsub("[^A-Za-z0-9]+", "_", m), ".csv.gz")), "w")
+      utils::write.csv(f, con, row.names = FALSE); close(con)
+    }
+    message("[comparators] ", cmp, " done")
+  }
+  d <- dplyr::bind_rows(rows)
+  if (!nrow(d)) stop("no comparison was available for the comparator methods")
+  save_csv(d, file.path(summary_table_dir, "Table_Comparator_Methods.csv"))
+  invisible(d)
+}
+
+# ---- pooled-versus-split bootstrap ------------------------------------------------
+# Largest fit gain on the coarse k grid, computed exactly as in evs_cutoff_k().
+evs_coarse_fit_gain <- function(count_matrix, coldata) {
+  y <- coerce_raw_count_matrix_for_deseq2(count_matrix, context = "fit-gain input")
+  y <- y[rowSums(y) > 0, , drop = FALSE]
+  cd <- coldata[colnames(y), , drop = FALSE]
+  dds <- DESeq2::DESeqDataSetFromMatrix(y, colData = cd, design = make_design_formula(cd))
+  dds <- DESeq2::estimateSizeFactors(dds)
+  dds <- suppressMessages(DESeq2::estimateDispersionsGeneEst(dds))
+  bm <- S4Vectors::mcols(dds)$baseMean; ge <- S4Vectors::mcols(dds)$dispGeneEst
+  norm <- as.matrix(make_rank_matrix_for_track(y, cd, "vst_evs")$rank_matrix)[rownames(dds), colnames(dds), drop = FALSE]
+  cond_rank <- function(ids) {
+    pc <- stats::prcomp(t(norm[, ids, drop = FALSE]), center = TRUE, scale. = FALSE, rank. = 2)
+    r <- integer(nrow(norm)); r[order(abs(pc$rotation[, 1]), decreasing = TRUE)] <- seq_len(nrow(norm)); r
+  }
+  r_trt <- cond_rank(colnames(norm)[cd$condition == "trt"]); r_untrt <- cond_rank(colnames(norm)[cd$condition == "untrt"])
+  use <- is.finite(ge) & ge >= 1e-6 & is.finite(bm) & bm > 0
+  d_all <- trend_deviance(bm[use], ge[use])
+  if (!is.finite(d_all)) return(c(gain = NA_real_, k = NA_real_))
+  ks <- seq(250L, min(15000L, floor(nrow(norm) / 2)), by = 250L)
+  sc <- vapply(ks, function(k) {
+    le <- evs_le_mask(r_trt, r_untrt, k, nrow(norm))[use]
+    if (sum(le) < 500L || sum(!le) < 500L) return(NA_real_)
+    d_all - trend_deviance(bm[use][le], ge[use][le]) - trend_deviance(bm[use][!le], ge[use][!le])
+  }, numeric(1))
+  if (!any(is.finite(sc))) return(c(gain = NA_real_, k = NA_real_))
+  c(gain = max(sc, na.rm = TRUE), k = ks[which.max(sc)])
+}
+
+split_bootstrap <- function(label, y_obs, coldata, d0, seed) {
+  obs <- evs_coarse_fit_gain(y_obs, coldata)
+  mu <- as.matrix(SummarizedExperiment::assays(d0)[["mu"]]); dimnames(mu) <- dimnames(d0)
+  bm <- S4Vectors::mcols(d0)$baseMean
+  ok <- rowSums(is.finite(mu) & mu > 0) == ncol(mu) & is.finite(bm) & bm > 0
+  mu <- mu[ok, , drop = FALSE]; bm <- bm[ok]
+  f <- DESeq2::dispersionFunction(d0); tau2 <- attr(f, "dispPriorVar")
+  if (is.null(tau2) || !is.finite(tau2) || tau2 <= 0) tau2 <- 0.25
+  set.seed(seed)
+  boot <- vapply(seq_len(SPLIT_BOOT), function(b) {
+    alpha <- pmin(pmax(exp(log(pmax(f(bm), 1e-8)) + stats::rnorm(length(bm), 0, sqrt(tau2))), 1e-8), 1e3)
+    y <- matrix(stats::rnbinom(length(mu), mu = as.vector(mu), size = rep(1 / alpha, times = ncol(mu))),
+                nrow(mu), dimnames = dimnames(mu))
+    g <- tryCatch(evs_coarse_fit_gain(y, coldata)[["gain"]], error = function(e) NA_real_)
+    message(sprintf("[bootstrap] %s %d/%d", label, b, SPLIT_BOOT)); g
+  }, numeric(1))
+  okb <- boot[is.finite(boot)]
+  p <- if (length(okb) >= ceiling(0.8 * SPLIT_BOOT) && is.finite(obs[["gain"]])) (1 + sum(okb >= obs[["gain"]])) / (length(okb) + 1) else NA_real_
+  row <- data.frame(Analysis = label, Fit_gain_observed = obs[["gain"]], k_coarse = obs[["k"]], Prior_variance = tau2,
+                    Bootstrap_replicates = SPLIT_BOOT, Bootstrap_successful = length(okb),
+                    Bootstrap_median = if (length(okb)) stats::median(okb) else NA_real_,
+                    Bootstrap_max = if (length(okb)) max(okb) else NA_real_, p = p,
+                    Two_populations_supported = if (is.na(p)) NA else p <= 0.05)
+  split_boot_rows[[label]] <<- row
+  save_csv(dplyr::bind_rows(split_boot_rows), file.path(summary_table_dir, "Table_Split_Bootstrap.csv"))
+  row
+}
+
+run_split_bootstrap <- function() {
+  if (SPLIT_BOOT < 1L) { extra_note("Pooled-versus-split bootstrap skipped (SEQUENCE_SPLIT_BOOT=0)."); return(invisible(NULL)) }
+  for (i in seq_len(nrow(comparison_table))) {
+    cmp <- comparison_table$comparison_name[i]
+    reg <- paper_registry[[registry_key(cmp, "vst_evs")]]
+    if (is.null(reg) || is.null(reg$analysis_results)) next
+    split_bootstrap(cmp, comparison_inputs[[cmp]]$count_matrix, reg$coldata, reg$analysis_results$raw_dataset$dds,
+                    EXTRA_SEED + 5000L + i)
+  }
+  invisible(dplyr::bind_rows(split_boot_rows))
+}
+
+# ---- external validation ------------------------------------------------------------
+ext_coldata <- function(samples, trt) data.frame(condition = factor(ifelse(trt, "trt", "untrt"), levels = c("untrt", "trt")),
+                                                 row.names = samples)
+
+# Every method on one external matrix: the full EVS procedure (Original and
+# VSTEVS) and the two comparators.
+ext_analyse <- function(y, cd, label) {
+  r <- validation_reanalysis(y, cd, label, data.frame(feature_id = rownames(y), gene_symbol = NA_character_))
+  list(r = r, calls = c(list("Original (no EVS)" = r$Original, "VSTEVS" = r$VSTEVS), comparator_fits(y, cd)))
+}
+
+ext_summary_rows <- function(dataset, contrast, a) {
+  dplyr::bind_rows(lapply(names(a$calls), function(m) {
+    f <- a$calls[[m]]
+    data.frame(Dataset = dataset, Contrast = contrast, Method = m, PAS_tested = nrow(f),
+               k = if (m == "VSTEVS") a$r$k else NA_integer_,
+               Leading_Edge = if (m == "VSTEVS") length(a$r$le_ids) else NA_integer_,
+               BH_calls = sum(!is.na(f$padj) & f$padj < BH_FDR_STANDARD), Standard = sum(f$standard_flag %in% TRUE))
+  }))
+}
+
+run_external_validation <- function() {
+  if (!EXTERNAL_ON) { extra_note("External validation skipped (SEQUENCE_EXTERNAL=0)."); return(invisible(NULL)) }
+  summ <- list(); repl <- list()
+  save_summ <- function() if (length(summ)) save_csv(dplyr::bind_rows(summ), file.path(summary_table_dir, "Table_External_Discoveries.csv"))
+  # GSE100349: rat WTTS-seq, Control vs OB.
+  p1 <- external_path("SEQUENCE_EXTERNAL_WTTS", "GSE100349_Expression_table_WTTS-seq_rat.txt.gz")
+  if (is.na(p1)) extra_note("External GSE100349: file not found (data/GSE100349_Expression_table_WTTS-seq_rat.txt.gz)") else tryCatch({
+    x <- read_external_counts(p1, "mapped reads$")
+    expected <- c(sprintf("Rat-Control%d-WTTS mapped reads", 1:4), sprintf("Rat-OB%d-WTTS mapped reads", 1:4))
+    if (!setequal(colnames(x), expected)) stop("unexpected sample columns: ", paste(colnames(x), collapse = ", "))
+    cd <- ext_coldata(colnames(x), grepl("-OB[0-9]", colnames(x)))
+    a <- ext_analyse(x, cd, "GSE100349 OB vs Control")
+    summ[["GSE100349"]] <- ext_summary_rows("GSE100349 (rat WTTS-seq)", "OB vs Control (4 vs 4)", a); save_summ()
+    if (SPLIT_BOOT >= 1L) split_bootstrap("GSE100349 OB vs Control", x[rowSums(x) > 0, , drop = FALSE], cd, a$r$dds0, EXTRA_SEED + 7000L)
+    message("[external] GSE100349 done")
+  }, error = function(e) extra_note("External GSE100349 failed: ", conditionMessage(e)))
+  # GSE151173: mouse liver, wild type, ZT14 vs ZT02 (antiphase).
+  p2 <- external_liver_path()
+  if (is.na(p2)) extra_note("External GSE151173: file not found (data/GSE151173_PAS_RAW_Table.txt.gz)") else tryCatch({
+    x <- read_external_counts(p2, "^WT[0-9]+ZT[0-9]+$")
+    zt <- sub("^WT[0-9]+", "", colnames(x))
+    a0 <- colnames(x)[zt == "ZT02"]; b0 <- colnames(x)[zt == "ZT14"]
+    if (length(a0) != 6L || length(b0) != 6L) stop("expected six WT animals at ZT02 and at ZT14")
+    full <- ext_analyse(x[, c(b0, a0)], ext_coldata(c(b0, a0), c(b0, a0) %in% b0), "GSE151173 ZT14 vs ZT02")
+    summ[["GSE151173"]] <- ext_summary_rows("GSE151173 (mouse liver 3' mRNA-seq)", "WT ZT14 vs ZT02 (6 vs 6)", full); save_summ()
+    rm(full)
+    halves <- do.call(c, lapply(Filter(function(g) a0[1] %in% g, utils::combn(a0, 3L, simplify = FALSE)), function(ga)
+      lapply(utils::combn(b0, 3L, simplify = FALSE), function(gb) list(a = ga, b = gb))))
+    set.seed(EXTRA_SEED + 8000L)
+    use <- if (REPL_N >= length(halves)) seq_along(halves) else sort(sample.int(length(halves), REPL_N))
+    for (j in use) {
+      hA <- c(halves[[j]]$b, halves[[j]]$a); hB <- c(setdiff(b0, halves[[j]]$b), setdiff(a0, halves[[j]]$a))
+      A <- tryCatch(ext_analyse(x[, hA], ext_coldata(hA, hA %in% b0), sprintf("GSE151173 half A %d", j)),
+                    error = function(e) { extra_note("Replication split ", j, " half A failed: ", conditionMessage(e)); NULL })
+      B <- tryCatch(comparator_fits(x[, hB], ext_coldata(hB, hB %in% b0)),
+                    error = function(e) { extra_note("Replication split ", j, " half B failed: ", conditionMessage(e)); NULL })
+      if (is.null(A) || is.null(B)) next
+      d1 <- B[["DESeq2 default"]]; e1 <- B[["edgeR robust QL"]]
+      ref <- intersect(d1$feature_id[!is.na(d1$padj) & d1$padj < BH_FDR_STANDARD], e1$feature_id[!is.na(e1$padj) & e1$padj < BH_FDR_STANDARD])
+      for (m in names(A$calls)) {
+        f <- A$calls[[m]]
+        one <- function(disc) {
+          sgn <- sign(f$log2FoldChange[match(disc, f$feature_id)])
+          ok <- function(g) { i <- match(disc, g$feature_id)
+            !is.na(i) & is.finite(g$pvalue[i]) & g$pvalue[i] < 0.05 & sign(g$log2FoldChange[i]) == sgn }
+          rp <- ok(d1) & ok(e1)
+          c(n = length(disc), rec = length(intersect(disc, ref)), recovery = if (length(ref)) length(intersect(disc, ref)) / length(ref) else NA_real_,
+            replicated = sum(rp), replication = if (length(disc)) mean(rp) else NA_real_)
+        }
+        s1 <- one(f$feature_id[f$standard_flag %in% TRUE]); s2 <- one(f$feature_id[!is.na(f$padj) & f$padj < BH_FDR_STANDARD])
+        repl[[length(repl) + 1L]] <- data.frame(Split = j, Method = m, Reference_B = length(ref),
+          Standard_A = s1[["n"]], Standard_recovered = s1[["rec"]], Standard_recovery = s1[["recovery"]],
+          Standard_replicated = s1[["replicated"]], Standard_replication_rate = s1[["replication"]],
+          BH_A = s2[["n"]], BH_recovered = s2[["rec"]], BH_recovery = s2[["recovery"]],
+          BH_replicated = s2[["replicated"]], BH_replication_rate = s2[["replication"]])
+      }
+      save_csv(dplyr::bind_rows(repl), file.path(summary_table_dir, "Table_External_Replication_All.csv"))
+      message(sprintf("[external] GSE151173 replication split %d done", j))
+    }
+    if (length(repl)) {
+      d <- dplyr::bind_rows(repl)
+      s <- do.call(rbind, lapply(split(d, d$Method), function(z) data.frame(Method = z$Method[1], Splits = nrow(z),
+        Reference_B_median = stats::median(z$Reference_B), Standard_A_median = stats::median(z$Standard_A),
+        Standard_recovery_mean = mean(z$Standard_recovery, na.rm = TRUE), Standard_replication_mean = mean(z$Standard_replication_rate, na.rm = TRUE),
+        BH_A_median = stats::median(z$BH_A), BH_recovery_mean = mean(z$BH_recovery, na.rm = TRUE),
+        BH_replication_mean = mean(z$BH_replication_rate, na.rm = TRUE))))
+      save_csv(s, file.path(summary_table_dir, "Table_External_Replication.csv"))
+    }
+  }, error = function(e) extra_note("External GSE151173 failed: ", conditionMessage(e)))
+  invisible(TRUE)
+}
+
+# =============================================================================
+# DESIGN CHECKS AND RUN RECORDS
+# =============================================================================
+# Before any analysis: five distinct animals per arm, arms assigned to the right
+# condition, counts non-negative integers, full-rank design (a failure stops the
+# run); duplicate and near-identical sequencing libraries are screened (between-
+# sample correlation of log counts >= 0.9999 is flagged, not stopped:
+# independence rests on the design, one animal per sample). Per-sample reads,
+# detected PASs and size factors are tabulated.
+run_design_checks <- function() {
+  rows <- list(); q <- list()
+  add <- function(cmp, check, ok, detail = "") rows[[length(rows) + 1L]] <<- data.frame(
+    Comparison = cmp, Check = check, Status = if (isTRUE(ok)) "PASS" else "FAIL", Detail = detail)
+  for (i in seq_len(nrow(comparison_table))) {
+    cmp <- comparison_table$comparison_name[i]; g1 <- comparison_table$group1_prefix[i]; g2 <- comparison_table$group2_prefix[i]
+    cd <- meta_all[grepl(paste0("^(", g1, "|", g2, ")_"), meta_all$id), , drop = FALSE]
+    tab <- table(cd$condition)
+    add(cmp, "Five distinct animals per arm, arms matched to conditions",
+        length(tab) == 2L && all(tab == 5L) && !anyDuplicated(cd$id) &&
+          all(grepl(paste0("^", g1, "_"), cd$id[cd$condition == "trt"])) && all(grepl(paste0("^", g2, "_"), cd$id[cd$condition == "untrt"])),
+        paste(names(tab), tab, collapse = "; "))
+    x <- as.matrix(WTTS_Seq[, cd$id, drop = FALSE])
+    add(cmp, "Counts are finite non-negative integers", all(is.finite(x)) && all(x >= 0) && all(x == round(x)))
+    X <- stats::model.matrix(~ condition, data = droplevels(cd))
+    add(cmp, "Design matrix has full rank", qr(X)$rank == ncol(X), sprintf("rank %d of %d", qr(X)$rank, ncol(X)))
+    r <- suppressWarnings(stats::cor(log1p(x))); diag(r) <- NA
+    add(cmp, "Duplicate or near-identical libraries (screen)", !anyDuplicated(t(x)) && max(r, na.rm = TRUE) < 0.9999,
+        sprintf("max between-sample correlation of log counts %.4f", max(r, na.rm = TRUE)))
+    y <- x[rowSums(x) > 0, , drop = FALSE]
+    sf <- tryCatch(DESeq2::sizeFactors(DESeq2::estimateSizeFactors(DESeq2::DESeqDataSetFromMatrix(
+      coerce_raw_count_matrix_for_deseq2(y, "design check"), colData = cd, design = ~ condition))), error = function(e) rep(NA_real_, ncol(y)))
+    q[[cmp]] <- data.frame(Comparison = cmp, Sample = colnames(y), Condition = as.character(cd[colnames(y), "condition"]),
+                           Total_reads = colSums(y), PAS_detected = colSums(y > 0), PAS_in_comparison = nrow(y), Size_factor = unname(sf))
+  }
+  d <- dplyr::bind_rows(rows)
+  save_csv(d, file.path(summary_table_dir, "Table_Design_Checks.csv"))
+  save_csv(dplyr::bind_rows(q), file.path(summary_table_dir, "Table_Design_Sequencing_Quality.csv"))
+  hard <- d[d$Status == "FAIL" & d$Check != "Duplicate or near-identical libraries (screen)", , drop = FALSE]
+  if (nrow(hard)) stop("Design check failed: ", paste(hard$Comparison, hard$Check, collapse = "; "))
+  if (any(d$Status == "FAIL")) warning("Near-identical libraries flagged; see Table_Design_Checks.csv", call. = FALSE)
+  invisible(d)
+}
+
+# sessionInfo, package versions, input-file checksums, settings and run time,
+# and an renv lockfile (renv::restore(lockfile = "renv.lock") rebuilds the
+# library; written only if renv is installed).
+write_run_records <- function() {
+  info_dir <- file.path(output_dir, "Run_Info"); dir.create(info_dir, recursive = TRUE, showWarnings = FALSE)
+  writeLines(utils::capture.output(utils::sessionInfo()), file.path(info_dir, "sessionInfo.txt"))
+  pk <- sort(unique(c(names(utils::sessionInfo()$otherPkgs), names(utils::sessionInfo()$loadedOnly))))
+  save_csv(data.frame(Package = pk, Version = vapply(pk, function(p) as.character(utils::packageVersion(p)), character(1)),
+                      Source = vapply(pk, function(p) { d <- utils::packageDescription(p)
+                        if (!is.null(d$biocViews)) "Bioconductor" else if (!is.null(d$Repository)) d$Repository else if (!is.null(d$RemoteType)) d$RemoteType else "other" }, character(1))),
+           file.path(info_dir, "Table_Package_Versions.csv"))
+  f <- unlist(input_files_used)
+  save_csv(data.frame(Input = names(f), Path = unname(f), Bytes = file.size(f), MD5 = unname(tools::md5sum(f))),
+           file.path(info_dir, "Table_Input_Files.csv"))
+  env <- c("SEQUENCE_EVS_K_METHOD", "SEQUENCE_EVS_SHAPE", "SEQUENCE_EXTRA", "SEQUENCE_VALIDATION", "SEQUENCE_SIM_REPS",
+           "SEQUENCE_SIM_BASE", "SEQUENCE_NULL_SPLITS", "SEQUENCE_STABILITY_SUBSETS", "SEQUENCE_SPLIT_BOOT", "SEQUENCE_EXTERNAL",
+           "SEQUENCE_REPLICATION_SPLITS", "SEQUENCE_EXTERNAL_LIVER", "SEQUENCE_EXTERNAL_WTTS", "SEQUENCE_C2_THETA")
+  save_csv(data.frame(Setting = c("Build", "Started", "Finished", "Minutes", "Seed", "k method", "Shape", env),
+                      Value = c(PIPELINE_BUILD, format(RUN_STARTED), format(Sys.time()),
+                                sprintf("%.1f", as.numeric(difftime(Sys.time(), RUN_STARTED, units = "mins"))),
+                                EXTRA_SEED, EVS_K_METHOD, EVS_SHAPE, Sys.getenv(env, "(default)"))),
+           file.path(info_dir, "Table_Run_Settings.csv"))
+  lock <- file.path(info_dir, "renv.lock")
+  msg <- if (!requireNamespace("renv", quietly = TRUE)) "renv is not installed; no lockfile written (package versions are in Table_Package_Versions.csv)." else
+    tryCatch({
+      proj <- file.path(tempdir(), "sequence_renv"); dir.create(proj, showWarnings = FALSE)
+      if (requireNamespace("BiocManager", quietly = TRUE)) options(repos = BiocManager::repositories())
+      renv::snapshot(project = proj, library = .libPaths(), lockfile = lock, type = "all", prompt = FALSE, force = TRUE)
+      if (file.exists(lock)) "renv.lock written (restore with renv::restore(lockfile = 'renv.lock'))." else "renv::snapshot did not write renv.lock."
+    }, error = function(e) paste("renv::snapshot failed:", conditionMessage(e)))
+  writeLines(msg, file.path(info_dir, "renv_status.txt"))
+  invisible(TRUE)
+}
+
 # ---- driver ------------------------------------------------------------------
 run_additional_analyses <- function(twas_results) {
   if (!EXTRA_ON) { extra_note("Additional analyses skipped (SEQUENCE_EXTRA=0)."); return(invisible(NULL)) }
@@ -4914,6 +5460,7 @@ run_additional_analyses <- function(twas_results) {
     ok
   }
   fig <- function(name, expr) tryCatch(force(expr), error = function(e) record_figure_failure(name, e))
+  stage("Comparator methods", run_comparators())
   if (stage("APA", run_apa_analysis())) fig("Figure A1 APA", plot_apa_figure(extra_results$apa, twas_keys))
   if (stage("Time course", run_time_course())) fig("Figure C1 time course", plot_time_course_figure(extra_results$time_course, twas_keys))
   if (is.null(mapping)) extra_note("3'aTWAS enrichment skipped: no ortholog mapping") else
@@ -4922,10 +5469,14 @@ run_additional_analyses <- function(twas_results) {
     if (stage("Validation 1 simulation", run_simulation_validation())) fig("Figure V1 simulation", plot_simulation_figure(extra_results$simulation))
     stage("Validation 2 real-data null splits", run_null_split_validation())
     stage("Validation 3 leave one animal out", run_stability_validation())
+    stage("Pooled-versus-split bootstrap", run_split_bootstrap())
+    stage("External validation", run_external_validation())
   } else extra_note("Validation stages skipped (SEQUENCE_VALIDATION=0).")
   writeLines(extra_status, file.path(output_dir, "Additional_Analyses_Status.txt"))
   invisible(extra_results)
 }
+
+run_design_checks()
 
 comparison_inputs <- lapply(seq_len(nrow(comparison_table)), function(i) {
   prepare_comparison_data(
@@ -4996,24 +5547,33 @@ twas_results <- run_twas_overlap_analysis()
 # Additional analyses (validation, APA, 3'aTWAS enrichment, time course); see the section above.
 extra_out <- run_additional_analyses(twas_results)
 
+if (length(figure_failures)) save_csv(do.call(rbind, figure_failures), file.path(output_dir, "Figure_Failures.csv"))
+write_run_records()
+
 figure_zip <- create_all_figures_zip()
 table_zip <- create_all_tables_zip()
+
+# Replace the previous final output only now that the run is complete.
+if (dir.exists(final_output_dir)) unlink(final_output_dir, recursive = TRUE, force = TRUE)
+if (!file.rename(output_dir, final_output_dir)) stop("Could not move ", output_dir, " to ", final_output_dir)
+figure_zip <- file.path(final_output_dir, basename(figure_zip))
+table_zip <- file.path(final_output_dir, basename(table_zip))
+output_dir <- final_output_dir
 
 cat("\n=====================================================\n")
 cat("Pipeline complete.\n")
 cat("Build: ", PIPELINE_BUILD, "\n", sep = "")
 cat("Repository root:\n", repo_root, "\n", sep = "")
 cat("Output directory:\n", output_dir, "\n", sep = "")
-cat("3'aTWAS overlap: complete\n")
 cat("Figure ZIP:\n", figure_zip, "\n", sep = "")
 cat("Table ZIP:\n", table_zip, "\n", sep = "")
+if (length(extra_status)) cat("Additional analyses:\n", paste0("  ", extra_status, collapse = "\n"), "\n", sep = "")
 cat("=====================================================\n\n")
 
 if (nrow(overall_summary) > 0L) print(overall_summary)
 
 if (length(figure_failures)) {
   fail_df <- do.call(rbind, figure_failures)
-  save_csv(fail_df, file.path(output_dir, "Figure_Failures.csv"))
   cat("\n*** ", nrow(fail_df), " FIGURE STEP(S) FAILED - analysis tables are complete, these figures are missing: ***\n", sep = "")
   for (i in seq_len(nrow(fail_df))) cat("  ", fail_df$Step[i], ": ", fail_df$Error[i], "\n", sep = "")
   cat("See Figure_Failures.csv\n")
