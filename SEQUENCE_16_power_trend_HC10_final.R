@@ -95,7 +95,7 @@ MANUSCRIPT_METHODS <- c(
   "",
   "## Dispersion model",
   "",
-  "For PAS i in sample j, counts follow a negative binomial generalized linear model with mean μᵢⱼ = sⱼ qᵢⱼ, design ~ condition and variance μᵢⱼ + αᵢ μᵢⱼ² [4]. Gene-wise dispersions are estimated by Cox–Reid adjusted profile likelihood [8, 9]. The dispersion trend is α(μ̄) = a₀ + a₁ μ̄⁻ᵇ, where μ̄ is the PAS's mean of normalized counts. Substituted into the variance it gives μ + a₁μ²⁻ᵇ + a₀μ². With b = 1 this is DESeq2's parametric trend [4], in which a₁ is a variance component proportional to the mean (NB1) and a₀ one proportional to the squared mean (NB2) [10]. Estimating b lets the mean-dependent component take another power (the NB-P form [11]), so DESeq2's trend is the special case b = 1. The trend is fitted by DESeq2's rule for its parametric trend [4, 12]: the gamma deviance of the gene-wise estimates of at least 10⁻⁶ about the trend is minimized, PASs whose gene-wise-to-fitted ratio lies outside [10⁻⁴, 15] are excluded, and the fit is repeated until the excluded set no longer changes; three starting points (the b = 1 fit, b = 1.3 and b = 0.7) guard against a local minimum.",
+  "For PAS i in sample j, counts follow a negative binomial generalized linear model with mean μᵢⱼ = sⱼ qᵢⱼ, design ~ condition and variance μᵢⱼ + αᵢ μᵢⱼ² [4]. Gene-wise dispersions are estimated by Cox–Reid adjusted profile likelihood [8, 9]. The dispersion trend is α(μ̄) = a₀ + a₁ μ̄⁻ᵇ, where μ̄ is the PAS's mean of normalized counts. Substituted into the variance it gives μ + a₁μ²⁻ᵇ + a₀μ². With b = 1 this is DESeq2's parametric trend [4], in which a₁ is a variance component proportional to the mean (NB1) and a₀ one proportional to the squared mean (NB2) [10]. Estimating b lets the mean-dependent component take another power (the NB-P form [11]), so DESeq2's trend is the special case b = 1. The trend is fitted by DESeq2's rule for its parametric trend [4, 12]: the gamma deviance of the gene-wise estimates of at least 10⁻⁶ about the trend is minimized, PASs whose gene-wise-to-fitted ratio lies outside [10⁻⁴, 15] are excluded, and the fit is repeated until the excluded set no longer changes; three starting points (the b = 1 fit, b = 1.3 and b = 0.7) guard against a local minimum. A fit in which no start converges, or whose excluded set has not stabilized after 30 rounds, is flagged as non-converged; non-converged fits are not used to compare splits, and a view whose trend did not stabilize is marked in Table_Dispersion_Trends.",
   "",
   "The trend is fitted separately to each analysis view, so the Original, the Leading Edge and the Remainder each receive their own a₀, a₁ and b. For every view the b = 1 fit is computed alongside, and the reduction in deviance achieved by the free exponent (over the PASs inside the exclusion window of both fits) is reported with the coefficients in Table_Dispersion_Trends.csv; if the power fit fails, DESeq2's parametric trend is used and recorded. Final dispersions are DESeq2's maximum a posteriori estimates, shrunk toward the view's trend with the prior variance DESeq2 estimates from the deviations about that trend (floor 0.25); PASs whose gene-wise estimate lies more than two residual standard deviations above the trend keep the gene-wise value [4].",
   "",
@@ -105,7 +105,7 @@ MANUSCRIPT_METHODS <- c(
   "",
   "Dispersion fit. Size factors (median of ratios) and gene-wise dispersions are estimated on the ten samples, and PASs with gene-wise dispersion of at least 10⁻⁶ and a positive mean are used. For a candidate split, the trend above is fitted to all usable PASs, to the Leading Edge and to the Remainder, and each fit's loss is D = Σᵢ ρ(yᵢ/fᵢ), with yᵢ the gene-wise and fᵢ the fitted dispersion and ρ(r) = r − log r − 1 (the unit gamma deviance [12]) evaluated with r held to [10⁻⁴, 15]. This is the window used in fitting, so a PAS outside it adds a constant and influences no fit; at the fit's fixed point, D is the loss the trend fit minimizes. The fit gain is S(k, p) = D_all − D_LE − D_REM, the reduction in loss from describing the dispersions by two trends rather than one. S is evaluated on the grid k = 500, 1,000, …, min(15,000, ⌊N/2⌋) and p ∈ {−∞, −8, −4, −2, −1, −0.5, 0, 0.5, 1, 1.5, 2, 2.5, 3, 4, 6, 8, +∞}; splits leaving fewer than 500 usable PASs on either side are excluded. Around the maximum, p is refined in steps of 0.1 between its grid neighbours (when finite), then k in steps of 100 and 25 at that p. The maximum gives the curvature p* and the fit-gain corner k_fit. The complete grid is written to Summary_Tables (Table_EVS_KP_FitGain) and shown as a surface (Figure_EVS_KP_FitGain), so that the choice of p and k can be inspected.",
   "",
-  "Discoveries. At p*, S is also evaluated for k in steps of 250, and the fit band is the contiguous range of k around k_fit whose fit gain is at least 99% of the maximum (SEQUENCE_KP_FIT_BAND; 1 uses the fit gain alone). For a candidate k in the band, the Leading Edge and the Remainder are each analysed exactly as described under Differential PAS abundance up to the BH step (own size factors, gene-wise dispersions, power trend, MAP dispersions, Wald test, BH within the part with independent filtering), and the PASs with BH-adjusted p < 0.10 in the two parts are counted together. A candidate is excluded if either part's power trend fails (no Nelder–Mead start converges), so that a failed or fallback trend cannot inflate the count. Starting from k_fit, k is evaluated on a grid of step 500 across the band, then moved from the best k to k − s or k + s while either gives more discoveries (the larger if both), with s = 250, 100, 50, 25, 10 and 5 in turn, never leaving the band. BH calls are counted rather than Standard calls because shrinkage at every candidate would be prohibitively slow; the counts with |MLE log₂FC| ≥ 1 are recorded alongside (Table_EVS_Calls_K_Scan). The chosen k, p*, k_fit, the band, the calls and the Leading Edge and Remainder sizes are written to Table_EVS_Trend_K. The chosen split is drawn as a split map (Figure_EVS_KP_Split): every PAS on the two condition scores, coloured by side and by joint or disjoint class, with the boundary M_p = t and its corner. Shrinkage and the Standard, Strong, Weak and HBFSS calls are computed only at the chosen split. Because the final k is chosen to maximize discoveries, the same rule is to be applied unchanged in every validation re-analysis, so that the estimated FDR includes the effect of this choice. Earlier rules can be run instead (SEQUENCE_EVS_K_METHOD = calls, pareto or fixed5000; fixed5000 is the published k = 5,000 square).",
+  "Discoveries. At p*, S is also evaluated for k in steps of 250, and the fit band is the contiguous range of k around k_fit whose fit gain is at least 99% of the maximum (SEQUENCE_KP_FIT_BAND; 1 uses the fit gain alone). Every candidate k is checked directly: its fit gain at p* is computed, and a candidate below 99% of the maximum is excluded even inside the band. For a candidate k that passes, the Leading Edge and the Remainder are each analysed exactly as described under Differential PAS abundance up to the BH step (own size factors, gene-wise dispersions, power trend, MAP dispersions, Wald test, BH within the part with independent filtering), and the PASs with BH-adjusted p < 0.10 in the two parts are counted together. A candidate is excluded if either part's power trend fails (no Nelder–Mead start converges), so that a failed or fallback trend cannot inflate the count. Starting from k_fit, k is evaluated on a grid of step 500 across the band, then moved from the best k to k − s or k + s while either gives more discoveries (the larger if both), with s = 250, 100, 50, 25, 10 and 5 in turn, never leaving the band. BH calls are counted rather than Standard calls because shrinkage at every candidate would be prohibitively slow; the counts with |MLE log₂FC| ≥ 1 are recorded alongside (Table_EVS_Calls_K_Scan). The chosen k, p*, k_fit, the band, the calls and the Leading Edge and Remainder sizes are written to Table_EVS_Trend_K. The chosen split is drawn as a split map (Figure_EVS_KP_Split): every PAS on the two condition scores, coloured by side and by joint or disjoint class, with the boundary M_p = t and its corner. Shrinkage and the Standard, Strong, Weak and HBFSS calls are computed only at the chosen split. Because the final k is chosen to maximize discoveries, the same rule is to be applied unchanged in every validation re-analysis, so that the estimated FDR includes the effect of this choice. Earlier rules can be run instead (SEQUENCE_EVS_K_METHOD = calls, pareto or fixed5000; fixed5000 is the published k = 5,000 square).",
   "",
   "## Differential PAS abundance",
   "",
@@ -169,7 +169,7 @@ MANUSCRIPT_METHODS <- c(
   "",
   "## Software, output and reproducibility",
   "",
-  "The pipeline runs in R with DESeq2, apeglm, ashr, fdrtool, edgeR, logistf and babelgene [4, 18–20, 25, 30, 32]. Settings are read from environment variables: SEQUENCE_EVS_K_METHOD (kp, default; calls; pareto; fixed5000), SEQUENCE_KP_FIT_BAND (0.99), SEQUENCE_COMPARISONS (all four by default; a subset is written to its own output folder), SEQUENCE_SHRINK (apeglm, default; ashr), SEQUENCE_EXTRA, SEQUENCE_VALIDATION (0, off; 1 runs the validation stages), SEQUENCE_SIM_REPS (10), SEQUENCE_SIM_BASE (RT4_ZT10), SEQUENCE_NULL_SPLITS (60), SEQUENCE_STABILITY_SUBSETS (25), SEQUENCE_SPLIT_BOOT (19), SEQUENCE_EXTERNAL (1), SEQUENCE_REPLICATION_SPLITS (10), SEQUENCE_YEAST (1), SEQUENCE_YEAST_SUBSAMPLES (30), SEQUENCE_YEAST_NULL_SPLITS (30), SEQUENCE_EXTERNAL_LIVER and SEQUENCE_EXTERNAL_WTTS (paths of the GSE151173 and GSE100349 count tables). Random numbers use fixed seeds. Each run writes into a staging directory that replaces the previous output directory (exports/sequence_journal_ready, with suffixes for the reference settings) only after the run completes, so a failed run leaves earlier results intact. The directory holds per-view result tables for every PAS, significant-site and method-count tables, the k-search tables, the apeglm prior scales, figures, a self-contained figure gallery (one HTML file with every figure embedded) and two ZIP archives. A Run_Info folder records sessionInfo(), every loaded package with its version and source, the size and MD5 checksum of every input file, the settings, seed and run time, and an renv lockfile (renv.lock, restorable with renv::restore()) when renv is installed [44]. Raw data, annotations, TWAS inputs and code are never modified.",
+  "The pipeline runs in R with DESeq2, apeglm, ashr, fdrtool, edgeR, logistf and babelgene [4, 18–20, 25, 30, 32]. Settings are read from environment variables: SEQUENCE_EVS_K_METHOD (kp, default; calls; pareto; fixed5000), SEQUENCE_KP_FIT_BAND (0.99), SEQUENCE_COMPARISONS (all four by default; a subset is written to its own output folder), SEQUENCE_RANK_ON (vst, default; sqrt, square root of DESeq2 normalized counts, on which a PAS's negative binomial variance is about (1 + αμ)/4 so that PC1 orders PASs by dispersion times mean; norm, DESeq2 normalized counts; raw, raw counts, as in the published analysis) and SEQUENCE_SHARED_PRIOR (1, default; 0 lets the Leading Edge and Remainder fit their own apeglm and ashr priors), each non-default setting written to its own output folder, SEQUENCE_SHRINK (apeglm, default; ashr), SEQUENCE_EXTRA, SEQUENCE_VALIDATION (0, off; 1 runs the validation stages), SEQUENCE_SIM_REPS (10), SEQUENCE_SIM_BASE (RT4_ZT10), SEQUENCE_NULL_SPLITS (60), SEQUENCE_STABILITY_SUBSETS (25), SEQUENCE_SPLIT_BOOT (19), SEQUENCE_EXTERNAL (1), SEQUENCE_REPLICATION_SPLITS (10), SEQUENCE_YEAST (1), SEQUENCE_YEAST_SUBSAMPLES (30), SEQUENCE_YEAST_NULL_SPLITS (30), SEQUENCE_EXTERNAL_LIVER and SEQUENCE_EXTERNAL_WTTS (paths of the GSE151173 and GSE100349 count tables). Random numbers use fixed seeds. Each run writes into a staging directory that replaces the previous output directory (exports/sequence_journal_ready, with suffixes for the reference settings) only after the run completes, so a failed run leaves earlier results intact. The directory holds per-view result tables for every PAS, significant-site and method-count tables, the k-search tables, the apeglm prior scales, figures, a self-contained figure gallery (one HTML file with every figure embedded) and two ZIP archives. A Run_Info folder records sessionInfo(), every loaded package with its version and source, the size and MD5 checksum of every input file, the settings, seed and run time, and an renv lockfile (renv.lock, restorable with renv::restore()) when renv is installed [44]. Raw data, annotations, TWAS inputs and code are never modified.",
   "",
   "## Limitations",
   "",
@@ -353,6 +353,18 @@ EVS_K_METHOD <- Sys.getenv("SEQUENCE_EVS_K_METHOD", unset = "kp")
 if (!EVS_K_METHOD %in% c("kp", "calls", "pareto", "fixed5000")) stop("SEQUENCE_EVS_K_METHOD must be 'kp', 'calls', 'pareto' or 'fixed5000'.")
 KP_FIT_BAND <- suppressWarnings(as.numeric(Sys.getenv("SEQUENCE_KP_FIT_BAND", "0.99")))
 if (!is.finite(KP_FIT_BAND) || KP_FIT_BAND <= 0 || KP_FIT_BAND > 1) stop("SEQUENCE_KP_FIT_BAND must be in (0, 1].")
+# PC1 ranking input (SEQUENCE_RANK_ON): vst (default; blind VST), sqrt (square
+# root of DESeq2 normalized counts), norm (DESeq2 median-of-ratios normalized
+# counts) or raw (raw counts, as published). Under the negative binomial a
+# PAS's variance is about alpha on the VST scale, (1 + alpha * mu) / 4 on the
+# square-root scale and mu + alpha * mu^2 on the count scale, so the square-root
+# ranking orders PASs by dispersion times mean.
+RANK_ON <- Sys.getenv("SEQUENCE_RANK_ON", unset = "vst")
+if (!RANK_ON %in% c("vst", "sqrt", "norm", "raw")) stop("SEQUENCE_RANK_ON must be 'vst', 'sqrt', 'norm' or 'raw'.")
+# Shrinkage priors (SEQUENCE_SHARED_PRIOR): 1 (default) gives the Leading Edge and
+# Remainder the Original's apeglm scale and ashr mixture; 0 lets each part fit
+# its own, as plain DESeq2 / apeglm / ashr would.
+SHARED_PRIOR <- !identical(Sys.getenv("SEQUENCE_SHARED_PRIOR", "1"), "0")
 KP_P_GRID <- c(-Inf, -8, -4, -2, -1, -0.5, 0, 0.5, 1, 1.5, 2, 2.5, 3, 4, 6, 8, Inf)
 # apeglm: the Original uses apeglm's adaptive prior; the Leading Edge and
 # Remainder of the same comparison use that same prior (one prior estimated from
@@ -632,6 +644,8 @@ final_output_dir <- file.path(
                 fixed5000 = "sequence_journal_ready_fixed5000"),
          if (identical(EVS_K_METHOD, "calls")) { if (EVS_SHAPE == "both") "" else paste0("_", EVS_SHAPE) }
          else if (identical(EVS_SHAPE, "square")) "_square" else "",
+         if (!identical(RANK_ON, "vst")) paste0("_rank_", RANK_ON) else "",
+         if (!SHARED_PRIOR) "_ownprior" else "",
          if (length(RUN_COMPARISONS)) paste0("_only_", paste(comparison_table$comparison_name, collapse = "_")) else "")
 )
 output_dir <- paste0(final_output_dir, "_staging")
@@ -1670,6 +1684,17 @@ make_rank_matrix_for_track <- function(count_matrix, coldata, track_key) {
   dds_v <- DESeq2::DESeqDataSetFromMatrix(
     countData = coerce_raw_count_matrix_for_deseq2(count_matrix, context = "VSTEVS pre-split full comparison matrix"),
     colData = coldata, design = make_design_formula(coldata))
+  if (identical(RANK_ON, "raw"))
+    return(list(rank_matrix = as.data.frame(DESeq2::counts(dds_v)), preprocessing_label = "Raw counts prior to EVS"))
+  if (RANK_ON %in% c("norm", "sqrt")) {
+    dds_v <- DESeq2::estimateSizeFactors(dds_v)
+    nc <- DESeq2::counts(dds_v, normalized = TRUE)
+    if (identical(RANK_ON, "sqrt"))
+      return(list(rank_matrix = as.data.frame(sqrt(nc)),
+                  preprocessing_label = "Square root of DESeq2 normalized counts prior to EVS"))
+    return(list(rank_matrix = as.data.frame(nc),
+                preprocessing_label = "DESeq2 median-of-ratios normalized counts prior to EVS"))
+  }
   v <- tryCatch(DESeq2::vst(dds_v, blind = TRUE),
                 error = function(e) DESeq2::varianceStabilizingTransformation(dds_v, blind = TRUE))
   list(rank_matrix = as.data.frame(SummarizedExperiment::assay(v)),
@@ -1772,7 +1797,7 @@ trend_params <- function(bm, ge) {
   b1 <- trend_params_b1(bm, ge)
   starts <- list(c(if (is.null(b1)) c(log(0.1), log(1)) else log(b1[1:2]), 0), c(log(0.05), log(5), log(1.3)),
                  c(log(0.1), log(1), log(0.7)))
-  keep <- rep(TRUE, length(ge)); co <- NULL
+  keep <- rep(TRUE, length(ge)); co <- NULL; stable <- FALSE
   for (it in 1:30) {
     obj <- function(p) sum(trend_unit_dev(ge[keep], exp(p[1]) + exp(p[2]) * bm[keep]^(-exp(p[3]))))
     fits <- lapply(starts, function(p) tryCatch(stats::optim(p, obj, method = "Nelder-Mead",
@@ -1783,16 +1808,17 @@ trend_params <- function(bm, ge) {
     co <- exp(best$par); f <- trend_at(co, bm)
     nk <- is.finite(f) & f > 0 & ge / f > 1e-4 & ge / f < 15
     if (sum(nk) < 100L) return(NULL)
-    if (identical(nk, keep)) break
+    if (identical(nk, keep)) { stable <- TRUE; break }
     keep <- nk; starts[[1]] <- best$par
   }
+  attr(co, "converged") <- stable                      # FALSE: the excluded set never stabilised in 30 rounds
   co
 }
 
 # Total loss (trend_loss) of the gene-wise dispersions about the fitted power trend.
 trend_deviance <- function(bm, ge) {
   co <- trend_params(bm, ge)
-  if (is.null(co)) return(NA_real_)
+  if (is.null(co) || !isTRUE(attr(co, "converged"))) return(NA_real_)   # a non-converged fit is not compared
   d <- sum(trend_loss(ge, trend_at(co, bm)))
   if (is.finite(d)) d else NA_real_
 }
@@ -1815,8 +1841,9 @@ fit_view_trend <- function(dds, dataset_name, record = TRUE) {
     trend <- function(q) co[1] + co[2] * q^(-co[3])
     attr(trend, "coefficients") <- c(a0 = co[1], a1 = co[2], b = co[3]); attr(trend, "fitType") <- "power"
     DESeq2::dispersionFunction(dds) <- trend
-    form <- "power"
-    S4Vectors::metadata(dds)$evs_trend_form <- "power"
+    form <- if (isTRUE(attr(co, "converged"))) "power" else "power (outlier set not stable after 30 rounds)"
+    S4Vectors::metadata(dds)$evs_trend_form <- form
+    if (!isTRUE(attr(co, "converged"))) message("[", dataset_name, "] WARNING: power-trend outlier set did not stabilise; flagged in Table_Dispersion_Trends")
     message(sprintf("[%s] power trend: a0 = %.4f, a1 = %.3f, b = %.3f", dataset_name, co[1], co[2], co[3]))
   }
   if (record) {
@@ -2122,6 +2149,12 @@ evs_kp_k <- function(count_matrix, coldata, track_key, record, label, cmp_label,
     k <- as.integer(k)
     if (nrow(scan) && any(scan$k == k)) return(scan$Calls[scan$k == k][1])
     if (k < band[1] || k > band[2]) return(NA_real_)
+    gk <- gain_of(k, p_best, "calls band check")            # every candidate must keep >= KP_FIT_BAND of the best fit
+    if (!is.finite(gk) || gk < KP_FIT_BAND * g_max) {
+      scan <<- rbind(scan, data.frame(k = k, p = p_best, Leading_Edge = NA, Calls_LE = NA, Calls_Rem = NA, Calls = NA,
+                                      Calls_LFC1 = NA, Step = paste(step, "(below fit band)")))
+      return(NA_real_)
+    }
     le <- le_of(k, p_best)
     if (sum(le) < EVS_CALLS_MIN_SIDE || sum(!le) < EVS_CALLS_MIN_SIDE) return(NA_real_)
     A <- tryCatch(suppressMessages(part_calls(ids[le])), error = function(e) c(bh = NA, bh_lfc1 = NA))
@@ -2157,12 +2190,18 @@ evs_kp_k <- function(count_matrix, coldata, track_key, record, label, cmp_label,
                                      file.path(summary_table_dir, paste0("Table_EVS_Calls_K_Scan_", label, ".csv")), row.names = FALSE)
     k_tab <- file.path(summary_table_dir, "Table_EVS_Trend_K.csv")
     utils::write.csv(rbind(if (file.exists(k_tab)) utils::read.csv(k_tab) else NULL,
-                           data.frame(Comparison = cmp_label, Track = track_lab, Method = EVS_K_METHOD, k_star = best_k, p = p_best,
+                           data.frame(Comparison = cmp_label, Track = track_lab, Ranking = RANK_ON, Shared_prior = SHARED_PRIOR,
+                                      Method = EVS_K_METHOD, k_star = best_k, p = p_best,
                                       Fit_gain_k = k_fit, Fit_gain_max = g_max,
                                       Fit_gain_at_k = fits$Fit_gain[fits$k == best_k & fits$p == p_best][1],
                                       Band_k_low = band[1], Band_k_high = band[2], Calls_at_k = best,
                                       Leading_Edge = sum(le_final), Remainder = sum(!le_final), PAS = n,
-                                      Joint_LE = sum(z_t >= evs_rank_z(best_k, n) & z_u >= evs_rank_z(best_k, n)))),
+                                      Joint_LE = sum(z_t >= evs_rank_z(best_k, n) & z_u >= evs_rank_z(best_k, n)),
+                                      Median_mean_LE = stats::median(bm[le_final]), Median_mean_REM = stats::median(bm[!le_final]),
+                                      Median_dispersion_LE = stats::median(ge[le_final & use]),
+                                      Median_dispersion_REM = stats::median(ge[!le_final & use]),
+                                      Median_SD_LE = stats::median(sqrt(bm + ge * bm^2)[le_final & use]),
+                                      Median_SD_REM = stats::median(sqrt(bm + ge * bm^2)[!le_final & use]))),
                      k_tab, row.names = FALSE)
     tryCatch(evs_kp_figure(fits, label, k_fit, p_best, best_k), error = function(e) record_figure_failure(paste("k-p fit-gain figure", label), e))
     trt_lab <- unique(sub("_[0-9]+$", "", colnames(rmat)[coldata$condition == "trt"]))[1]
@@ -2195,7 +2234,7 @@ evs_kp_split_figure <- function(z_t, z_u, k, p, n, label, trt_lab, ctl_lab) {
     data.frame(x = xx[ok], y = pmin(yy[ok], zmax))
   }
   ttl <- sprintf("%s: EVS split at corner k = %s, curvature p = %s", sub("_VSTEVS$", "", label), format(k, big.mark = ","), format(p))
-  sub_t <- sprintf("Leading Edge %s · Remainder %s of %s PASs. Joint: ranked within k in both conditions (always Leading Edge) or below k in both (always Remainder); disjoint PASs join the Leading Edge outside the curve.",
+  sub_t <- sprintf("Leading Edge %s · Remainder %s of %s PASs\nJoint: within k in both conditions (always Leading Edge) or below k in both (always Remainder).\nDisjoint PASs join the Leading Edge outside the curve.",
                    format(sum(le), big.mark = ","), format(sum(!le), big.mark = ","), format(n, big.mark = ","))
   g <- ggplot2::ggplot(d, ggplot2::aes(x, y)) +
     ggplot2::geom_point(ggplot2::aes(colour = cls), size = 0.45, alpha = 0.85, stroke = 0) +
@@ -3221,8 +3260,6 @@ run_one_evs_track <- function(comparison_name, track_key, count_matrix, coldata,
     coldata = coldata
   )
 
-  tryCatch(evs_sites_figure(comparison_name, track_key, evs),
-           error = function(e) record_figure_failure(paste0("EVS sites ", comparison_name, " ", unname(track_short[track_key])), e))
 
 
   # Original is independent of the EVS preprocessing path and is analyzed once.
@@ -3239,8 +3276,8 @@ run_one_evs_track <- function(comparison_name, track_key, count_matrix, coldata,
       coldata = coldata,
       dataset_name = dataset_name,
       annot_df = annot_df,
-      ape_prior_scale = if (!identical(nm, "raw_dataset")) shared_scale else NULL,
-      ash_g = if (!identical(nm, "raw_dataset")) shared_g else NULL
+      ape_prior_scale = if (SHARED_PRIOR && !identical(nm, "raw_dataset")) shared_scale else NULL,
+      ash_g = if (SHARED_PRIOR && !identical(nm, "raw_dataset")) shared_g else NULL
     )
     if (identical(nm, "raw_dataset") && is.finite(fit$ape_prior_scale)) shared_scale <- fit$ape_prior_scale
     if (identical(nm, "raw_dataset")) shared_g <- fit$ash_g
@@ -3521,7 +3558,8 @@ write_methods_note <- function() {
                  paste0("- Build: ", PIPELINE_BUILD),
                  paste0("- k method: ", EVS_K_METHOD, "; Leading Edge shape: ",
                         if (identical(EVS_SHAPE, "both")) "circle or square, chosen per comparison" else if (identical(EVS_SHAPE, "power")) "power mean, curvature p chosen per comparison" else EVS_SHAPE,
-                        "; primary shrinkage: ", SHRINK_METHOD),
+                        "; primary shrinkage: ", SHRINK_METHOD, "; PC1 ranking on: ", RANK_ON,
+                        "; Leading Edge / Remainder priors: ", if (SHARED_PRIOR) "shared from the Original" else "own"),
                  sprintf("- Standard BH < %.2f, Strong BH < %.2f, Weak BH < %.2f; |shrunken LFC| boundary %.1f; HC alpha0 %.2f",
                          BH_FDR_STANDARD, BH_FDR_STRONG, BH_FDR_WEAK, lfc_boundary, HC_ALPHA0),
                  k_lines)
@@ -6021,7 +6059,7 @@ write_run_records <- function() {
   f <- unlist(input_files_used)
   save_csv(data.frame(Input = names(f), Path = unname(f), Bytes = file.size(f), MD5 = unname(tools::md5sum(f))),
            file.path(info_dir, "Table_Input_Files.csv"))
-  env <- c("SEQUENCE_EVS_K_METHOD", "SEQUENCE_EVS_SHAPE", "SEQUENCE_KP_FIT_BAND", "SEQUENCE_COMPARISONS", "SEQUENCE_EXTRA", "SEQUENCE_VALIDATION", "SEQUENCE_SIM_REPS",
+  env <- c("SEQUENCE_EVS_K_METHOD", "SEQUENCE_EVS_SHAPE", "SEQUENCE_KP_FIT_BAND", "SEQUENCE_COMPARISONS", "SEQUENCE_RANK_ON", "SEQUENCE_SHARED_PRIOR", "SEQUENCE_EXTRA", "SEQUENCE_VALIDATION", "SEQUENCE_SIM_REPS",
            "SEQUENCE_SIM_BASE", "SEQUENCE_NULL_SPLITS", "SEQUENCE_STABILITY_SUBSETS", "SEQUENCE_SPLIT_BOOT", "SEQUENCE_EXTERNAL",
            "SEQUENCE_REPLICATION_SPLITS", "SEQUENCE_EXTERNAL_LIVER", "SEQUENCE_EXTERNAL_WTTS", "SEQUENCE_SHRINK", "SEQUENCE_YEAST", "SEQUENCE_YEAST_SUBSAMPLES", "SEQUENCE_YEAST_NULL_SPLITS")
   save_csv(data.frame(Setting = c("Build", "Started", "Finished", "Minutes", "Seed", "k method", "Shape", env),
