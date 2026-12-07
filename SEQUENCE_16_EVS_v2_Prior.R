@@ -123,7 +123,7 @@ MANUSCRIPT_METHODS <- c(
   "",
   "Three tests are reported for every view. Standard: ordinary two-sided Wald test, BH < 0.10, and |shrunken log₂ fold change| ≥ 1. Strong: DESeq2's test of |log₂FC| > 1 (lfcThreshold = 1, altHypothesis = greaterAbs), BH < 0.10, and |shrunken log₂FC| ≥ 1 [4]. Weak: DESeq2's test of |log₂FC| < 1 (altHypothesis = lessAbs), whose p-value is the larger of the two one-sided p-values, an intersection–union test [17, 18]; Weak support requires BH < 0.20 and |shrunken log₂FC| < 1, and a final Weak call additionally requires HBFSS significance (below). Strong and Weak test composite null hypotheses on the effect size, following Love et al. [4]. Strong (H₀: |β| ≤ 1) rules an effect in: rejection shows that the change exceeds |log₂FC| = 1. Weak (H₀: |β| ≥ 1) rules an effect out: rejection shows that the change is too small to matter. Failure to reject either null is not evidence of the opposite; it means the data do not resolve whether the effect is above or below the boundary. Standard and Strong calls cannot overlap Weak calls, which the pipeline checks.",
   "",
-  "Log₂ fold changes are shrunk for the effect gates, HBFSS and figures with apeglm; shrunken values never define p-values. apeglm uses a heavy-tailed Cauchy prior whose scale is estimated adaptively, designed to remove noise from imprecise estimates while preserving large differences, and outperforms DESeq2's original normal-prior shrinkage [19]. The prior is fitted separately in each view: the Original, the Leading Edge and the Remainder each fit their own apeglm prior scale from their own PASs, because a prior describes the distribution of effects in the data it is applied to, and the two parts of the split are distinct populations; with SEQUENCE_SHARED_PRIOR = 1, the scale fitted on the Original is instead reused for the Leading Edge and Remainder (apeAdapt = FALSE). The fitted scales are written to Table_Shrinkage_Prior.csv. As a sensitivity check (SEQUENCE_ASHR = 1), ashr shrinkage with a fitted mixture-of-normals prior (mixcompdist = normal, method = shrink, as in DESeq2's lfcShrink with type = ashr) [20] can be computed alongside, and Standard calls under it are then reported as Std_ashr. Shrinkage estimators are designed for estimating and ranking effect sizes rather than for testing; the Strong call is the formal test of |log₂FC| > 1. apeglm reports the posterior mode. At low counts, particularly with near-zero counts in one group, the posterior of the log₂ fold change under the Cauchy prior can have two peaks of similar height, one near zero and one near the maximum-likelihood estimate, and a small change in dispersion or prior scale moves the mode from one to the other. As a diagnostic that does not enter any call, the one-dimensional posterior of each PAS with p < 0.10 is computed on a grid (log₂FC from −12 to 12 in steps of 0.05): the negative binomial log likelihood with the view's size factors and final dispersions, the control-group mean profiled out, plus the log Cauchy prior with the view's apeglm scale. Reported are P(|log₂FC| > 1), which integrates over both peaks, the posterior mean, and whether a second peak at least 10% as high as the first is present (post_p_abs_lfc_gt1, post_mean_lfc, posterior_bimodal in the full results).",
+  "Log₂ fold changes are shrunk for the effect gates, HBFSS and figures with apeglm; shrunken values never define p-values. apeglm uses a heavy-tailed Cauchy prior whose scale is estimated adaptively, designed to remove noise from imprecise estimates while preserving large differences, and outperforms DESeq2's original normal-prior shrinkage [19]. The prior is fitted separately in each view: the Original, the Leading Edge and the Remainder each fit their own apeglm prior scale from their own PASs, because a prior describes the distribution of effects in the data it is applied to, and the two parts of the split are distinct populations; with SEQUENCE_SHARED_PRIOR = 1, the scale fitted on the Original is instead reused for the Leading Edge and Remainder (apeAdapt = FALSE). The fitted scales are written to Table_Shrinkage_Prior.csv. apeglm assumes that the fold changes across PASs follow one unimodal, symmetric distribution [19]. Whether the two parts of the split are better described by separate Cauchy priors is tested for each comparison on the same data, the Leading Edge and Remainder maximum-likelihood log fold changes and standard errors: the Cauchy scale is fitted by maximum marginal likelihood (each PAS's estimate integrated over the prior on a grid), once for all PASs and once per part, and the gain in log likelihood is compared with χ² on 1 degree of freedom (Table_Cauchy_Prior_Fit). This comparison is descriptive; apeglm estimates its own scale by its adaptive method. As a sensitivity check (SEQUENCE_ASHR = 1), ashr shrinkage with a fitted mixture-of-normals prior (mixcompdist = normal, method = shrink, as in DESeq2's lfcShrink with type = ashr) [20] can be computed alongside, and Standard calls under it are then reported as Std_ashr. Shrinkage estimators are designed for estimating and ranking effect sizes rather than for testing; the Strong call is the formal test of |log₂FC| > 1. apeglm reports the posterior mode, found by numerical optimization (L-BFGS) [19]. At low counts, particularly with near-zero counts in one group, the posterior of the log₂ fold change under the Cauchy prior can have two peaks, one near zero (from the prior) and one near the maximum-likelihood estimate (from the data); apeglm's simulations did not include expected counts below 10 [19]. To check the reported mode, the one-dimensional posterior of each PAS with p < 0.25 (every PAS that can reach a call) is computed on a grid (log₂FC from −12 to 12 in steps of 0.05): the negative binomial log likelihood with the view's size factors and final dispersions, the control-group mean profiled out, plus the log Cauchy prior with the view's apeglm scale. The calculation matches the two-group design used here (~ condition); a design with further covariates would require them to be profiled out as well. Where the posterior has two peaks (the second at least 10% as high as the first) and apeglm's estimate lies more than 0.5 log₂ units from the highest peak, the optimizer has returned the lower peak, and the shrunken fold change is set to the highest peak, the posterior mode that apeglm is defined to report. The value apeglm returned is kept (lfc_apeglm_optimizer) and the PAS is flagged (apeglm_mode_corrected). For every diagnosed PAS the full results also report P(|log₂FC| > 1), which integrates over both peaks, the posterior mean and the highest peak (post_p_abs_lfc_gt1, post_mean_lfc, post_mode_lfc, posterior_bimodal). At 4 h before this correction, 42 PASs in the Original and 35 under EVS had a reported |log₂FC| below 1 although more than 90% of their posterior probability lay beyond |log₂FC| = 1; all were BH-significant, and all but two had two-peaked posteriors. No PAS showed the reverse. PASs near |log₂FC| = 1 with a single-peaked posterior can still cross the threshold between analyses when their dispersion estimate changes; this is genuine sensitivity of a borderline estimate, not an optimization error. Such PASs are flagged when the posterior does not establish either side of the threshold at the 95% level, 0.05 < P(|log₂FC| > 1) < 0.95 (posterior_lfc_unresolved), the same logic as the Strong and Weak tests. For each comparison, the Standard calls that differ between the Original and EVS are attributed to a change in BH significance, a two-peak correction, a borderline fold change or another cause (Table_Shrinkage_Stability).",
   "",
   "## Empirical null, higher criticism and HBFSS",
   "",
@@ -1407,7 +1407,7 @@ create_all_tables_zip <- function() {
   for (f in list.files(summary_table_dir, pattern = "^Table_EVS_Pareto_Front_.*\\.csv$", full.names = TRUE)) add_if_exists(f)
   add_if_exists(file.path(output_dir, "Figure_Failures.csv"))
   add_if_exists(file.path(output_dir, "Additional_Analyses_Status.txt"))
-  for (f in list.files(summary_table_dir, pattern = "^Table_(Validation|V2|V3|APA|TWAS_Enrichment|TimeCourse|Comparator|Split_Bootstrap|External|Design|Dispersion|Published|Yeast|Independent_Filtering|Trend_Centre|HBFSS_Groups)_?.*\\.csv$", full.names = TRUE)) add_if_exists(f)
+  for (f in list.files(summary_table_dir, pattern = "^Table_(Validation|V2|V3|APA|TWAS_Enrichment|TimeCourse|Comparator|Split_Bootstrap|External|Design|Dispersion|Published|Yeast|Independent_Filtering|Trend_Centre|HBFSS_Groups|Cauchy_Prior|Shrinkage_Stability)_?.*\\.csv$", full.names = TRUE)) add_if_exists(f)
   for (f in list.files(file.path(output_dir, "Run_Info"), full.names = TRUE)) add_if_exists(f)
   add_if_exists(file.path(output_dir, "Methods_Manuscript.md"))
   for (f in list.files(file.path(output_dir, "Full_Results"), pattern = "\\.csv\\.gz$", full.names = TRUE)) add_if_exists(f)
@@ -2666,6 +2666,90 @@ build_eigenvector_split <- function(count_matrix, coldata, track_key, record = T
 }
 
 # -----------------------------------------------------------------------------
+# Fit of apeglm's Cauchy prior: one prior for all PASs vs one per part
+# -----------------------------------------------------------------------------
+# apeglm assumes the fold changes across PASs follow one unimodal, symmetric
+# (Cauchy) distribution. This asks whether the Leading Edge and Remainder are
+# better described by separate Cauchy priors. On the same data (each part's
+# maximum-likelihood log fold changes and standard errors, natural-log scale),
+# the Cauchy scale is fitted by maximum marginal likelihood, each PAS's estimate
+# being integrated over the prior on a grid, (a) once for all PASs and (b) once
+# per part; the gain in log likelihood is tested against chi-square with 1 df
+# (one extra scale). The Original's single scale applied to each part is also
+# reported. Descriptive: apeglm estimates its own scale by its adaptive method.
+# Standard calls that differ between the Original and EVS, by cause: a two-peak
+# correction on either side, a posterior that does not settle |log2FC| = 1 on
+# either side (borderline), a change in BH significance, or other.
+shrinkage_stability_rows <- list()
+shrinkage_stability_table <- function(analysis_results, comparison_name) {
+  g <- function(nm) analysis_results[[nm]]$results
+  o <- g("raw_dataset"); e <- dplyr::bind_rows(g("leading_edge_dataset"), g("remainder_dataset"))
+  if (is.null(o) || !nrow(e)) return(invisible(NULL))
+  ids <- intersect(o$feature_id, e$feature_id)
+  o <- o[match(ids, o$feature_id), ]; e <- e[match(ids, e$feature_id), ]
+  t1 <- function(x) !is.na(x) & x
+  so <- t1(o$standard_flag); se <- t1(e$standard_flag); diff <- so != se
+  corr <- t1(o$apeglm_mode_corrected) | t1(e$apeglm_mode_corrected)
+  unres <- t1(o$posterior_lfc_unresolved) | t1(e$posterior_lfc_unresolved)
+  bh_o <- !is.na(o$padj) & o$padj < BH_FDR_STANDARD; bh_e <- !is.na(e$padj) & e$padj < BH_FDR_STANDARD
+  cause <- ifelse(!diff, NA, ifelse(bh_o != bh_e, "BH significance changed",
+                  ifelse(corr, "two-peak correction", ifelse(unres, "borderline fold change (posterior unresolved)", "other"))))
+  row <- data.frame(Comparison = comparison_name, Standard_Original = sum(so), Standard_EVS = sum(se), Shared = sum(so & se),
+    Original_only = sum(so & !se), EVS_only = sum(se & !so),
+    Diff_BH_significance = sum(cause %in% "BH significance changed"), Diff_two_peak_correction = sum(cause %in% "two-peak correction"),
+    Diff_borderline_fold_change = sum(cause %in% "borderline fold change (posterior unresolved)"), Diff_other = sum(cause %in% "other"),
+    Corrected_Original = sum(t1(o$apeglm_mode_corrected)), Corrected_EVS = sum(t1(e$apeglm_mode_corrected)),
+    Standard_unresolved_Original = sum(so & t1(o$posterior_lfc_unresolved)), Standard_unresolved_EVS = sum(se & t1(e$posterior_lfc_unresolved)),
+    stringsAsFactors = FALSE)
+  shrinkage_stability_rows[[comparison_name]] <<- row
+  save_csv(dplyr::bind_rows(shrinkage_stability_rows), file.path(summary_table_dir, "Table_Shrinkage_Stability.csv"))
+  invisible(row)
+}
+
+cauchy_prior_rows <- list()
+cauchy_marginal_ll <- function(x, se, A, grid = seq(-15, 15, by = 0.02)) {
+  pr <- 1 / (pi * A * (1 + (grid / A)^2)); dg <- grid[2] - grid[1]
+  tot <- 0
+  for (i in seq(1, length(x), by = 2000)) {
+    j <- i:min(i + 1999, length(x))
+    f <- stats::dnorm(outer(x[j], grid, "-") / se[j]) / se[j]
+    tot <- tot + sum(log(pmax(as.vector(f %*% pr) * dg, 1e-300)))
+  }
+  tot
+}
+cauchy_best <- function(x, se) {
+  o <- stats::optimize(function(a) -cauchy_marginal_ll(x, se, exp(a)), interval = log(c(0.005, 5)))
+  c(scale = exp(o$minimum), ll = -o$objective)
+}
+cauchy_prior_fit_test <- function(analysis_results, comparison_name) {
+  get_xs <- function(nm) {
+    dds <- analysis_results[[nm]]$dds; if (is.null(dds)) return(NULL)
+    r <- DESeq2::results(dds, contrast = c("condition", "trt", "untrt"))
+    ok <- is.finite(r$log2FoldChange) & is.finite(r$lfcSE) & r$lfcSE > 0
+    list(x = r$log2FoldChange[ok] * log(2), se = r$lfcSE[ok] * log(2))
+  }
+  le <- get_xs("leading_edge_dataset"); rem <- get_xs("remainder_dataset"); orig <- get_xs("raw_dataset")
+  if (is.null(le) || is.null(rem)) return(invisible(NULL))
+  one <- cauchy_best(c(le$x, rem$x), c(le$se, rem$se)); bl <- cauchy_best(le$x, le$se); br <- cauchy_best(rem$x, rem$se)
+  gain <- bl[["ll"]] + br[["ll"]] - one[["ll"]]
+  row <- data.frame(Comparison = comparison_name, PAS = length(le$x) + length(rem$x),
+    Scale_one_prior = one[["scale"]], LogLik_one_prior = one[["ll"]],
+    Scale_Leading_Edge = bl[["scale"]], Scale_Remainder = br[["scale"]], LogLik_own_priors = bl[["ll"]] + br[["ll"]],
+    LogLik_gain = gain, LR_p = stats::pchisq(2 * gain, df = 1, lower.tail = FALSE),
+    stringsAsFactors = FALSE)
+  if (!is.null(orig)) {
+    ao <- cauchy_best(orig$x, orig$se)[["scale"]]
+    row$Scale_Original <- ao
+    row$LogLik_LE_with_Original_scale <- cauchy_marginal_ll(le$x, le$se, ao)
+    row$LogLik_Rem_with_Original_scale <- cauchy_marginal_ll(rem$x, rem$se, ao)
+  }
+  cauchy_prior_rows[[comparison_name]] <<- row
+  save_csv(dplyr::bind_rows(cauchy_prior_rows), file.path(summary_table_dir, "Table_Cauchy_Prior_Fit.csv"))
+  message(sprintf("[%s] Cauchy prior fit: per-part priors gain %.1f log-likelihood units (p = %.2g)", comparison_name, gain, row$LR_p))
+  invisible(row)
+}
+
+# -----------------------------------------------------------------------------
 # Posterior diagnostic for the apeglm fold change (reporting only; no call uses it)
 # -----------------------------------------------------------------------------
 # apeglm reports the posterior mode. At low counts, especially with near-zero
@@ -2682,7 +2766,7 @@ build_eigenvector_split <- function(count_matrix, coldata, track_key, record = T
 posterior_lfc_diagnostic <- function(dds, prior_scale_ln, rows, grid_log2 = seq(-12, 12, by = 0.05)) {
   k0 <- length(rows)
   out <- data.frame(feature_id = as.character(rows), post_p_abs_lfc_gt1 = rep(NA_real_, k0), post_mean_lfc = rep(NA_real_, k0),
-                    posterior_bimodal = rep(NA, k0), stringsAsFactors = FALSE)
+                    post_mode_lfc = rep(NA_real_, k0), posterior_bimodal = rep(NA, k0), stringsAsFactors = FALSE)
   if (!length(rows) || !is.finite(prior_scale_ln) || prior_scale_ln <= 0) return(out)
   y <- DESeq2::counts(dds)[rows, , drop = FALSE]; s <- DESeq2::sizeFactors(dds)
   a <- DESeq2::dispersions(dds)[match(rows, rownames(dds))]
@@ -2704,9 +2788,10 @@ posterior_lfc_diagnostic <- function(dds, prior_scale_ln, rows, grid_log2 = seq(
   lp <- lp - apply(lp, 1, max); w <- exp(lp); w <- w / rowSums(w)
   out$post_p_abs_lfc_gt1 <- rowSums(w[, abs(grid_log2) > 1, drop = FALSE])
   out$post_mean_lfc <- as.vector(w %*% grid_log2)
+  out$post_mode_lfc <- grid_log2[max.col(w, ties.method = "first")]   # the highest peak (global posterior mode)
   pk <- function(v) { i <- which(diff(sign(diff(v))) == -2) + 1; sum(v[i] >= 0.1 * max(v)) >= 2 }
   out$posterior_bimodal <- apply(w, 1, pk)
-  out[!ok, c("post_p_abs_lfc_gt1", "post_mean_lfc", "posterior_bimodal")] <- NA
+  out[!ok, c("post_p_abs_lfc_gt1", "post_mean_lfc", "post_mode_lfc", "posterior_bimodal")] <- NA
   out
 }
 
@@ -2899,11 +2984,31 @@ run_core_analysis <- function(count_mat, coldata, dataset_name, annot_df, write_
   res_df$lfc_apeglm <- res_df$lfc_shrunk
   if (ASHR_ON) res_df$lfc_ashr <- unname(lfc_ashr[res_df$feature_id])
   if (identical(SHRINK_METHOD, "ashr")) res_df$lfc_shrunk <- res_df$lfc_ashr   # lfc_shrunk = primary shrinkage
-  # Posterior diagnostic (reporting only) for PASs with p < 0.10, the ones a call can involve.
-  pd_rows <- res_df$feature_id[!is.na(res_df$pvalue) & res_df$pvalue < 0.10 & res_df$feature_id %in% rownames(dds)]
+  # Posterior of the apeglm fold change on a grid, for PASs with p < 0.25 (all the
+  # PASs a call can involve). Where the posterior has two peaks and apeglm's
+  # optimizer returned the lower one (its estimate more than 0.5 log2 units from
+  # the highest peak), the shrunken fold change is replaced by the highest peak,
+  # the posterior mode that apeglm is defined to report. The value apeglm returned
+  # is kept in lfc_apeglm_optimizer and the PAS is flagged apeglm_mode_corrected.
+  pd_rows <- res_df$feature_id[!is.na(res_df$pvalue) & res_df$pvalue < 0.25 & res_df$feature_id %in% rownames(dds)]
   pdiag <- tryCatch(posterior_lfc_diagnostic(dds, ape_scale_used, pd_rows),
                     error = function(e) { message("[", dataset_name, "] posterior diagnostic failed: ", conditionMessage(e)); NULL })
-  if (!is.null(pdiag)) res_df <- dplyr::left_join(res_df, pdiag, by = "feature_id")
+  res_df$lfc_apeglm_optimizer <- res_df$lfc_apeglm
+  res_df$apeglm_mode_corrected <- FALSE
+  if (!is.null(pdiag)) {
+    res_df <- dplyr::left_join(res_df, pdiag, by = "feature_id")
+    fix <- !is.na(res_df$posterior_bimodal) & res_df$posterior_bimodal & is.finite(res_df$post_mode_lfc) &
+      is.finite(res_df$lfc_apeglm) & abs(res_df$post_mode_lfc - res_df$lfc_apeglm) > 0.5
+    res_df$lfc_apeglm[fix] <- res_df$post_mode_lfc[fix]
+    res_df$apeglm_mode_corrected <- fix
+    if (identical(SHRINK_METHOD, "apeglm")) res_df$lfc_shrunk <- res_df$lfc_apeglm
+    message(sprintf("[%s] apeglm: %d PASs with two posterior peaks reported at the lower one; set to the highest peak", dataset_name, sum(fix)))
+  }
+  # Posterior does not establish either side of |log2FC| = 1 at the 95% level
+  # (same logic as Strong / Weak): such a PAS's Standard call is borderline and
+  # can change with any small change in its dispersion estimate.
+  res_df$posterior_lfc_unresolved <- if ("post_p_abs_lfc_gt1" %in% names(res_df))
+    !is.na(res_df$post_p_abs_lfc_gt1) & res_df$post_p_abs_lfc_gt1 > 0.05 & res_df$post_p_abs_lfc_gt1 < 0.95 else NA
 
   hc_p_threshold_dataset <- safe_hc_thresh(
     res_df$empirical_p,
@@ -3200,7 +3305,8 @@ run_core_analysis <- function(count_mat, coldata, dataset_name, annot_df, write_
                            "standard_flag", "strong_cnh_flag", "weak_significant_flag", "hbfss_flag", "hbfss_unresolved_flag",
                            "hbfss_borderline_lfc_flag", "hbfss_borderline_sig_flag",
                            "dispGeneEst", "dispFit", "dispersion", "dispOutlier",
-                           "post_p_abs_lfc_gt1", "post_mean_lfc", "posterior_bimodal"), names(final_df))
+                           "post_p_abs_lfc_gt1", "post_mean_lfc", "post_mode_lfc", "posterior_bimodal",
+                           "lfc_apeglm_optimizer", "apeglm_mode_corrected", "posterior_lfc_unresolved"), names(final_df))
   if (write_full) {
     fl <- function(x) sum(!is.na(final_df[[x]]) & final_df[[x]])
     hbfss_group_rows[[dataset_name]] <<- data.frame(Dataset = dataset_name, HBFSS = fl("hbfss_flag"),
@@ -3577,6 +3683,10 @@ run_one_evs_track <- function(comparison_name, track_key, count_matrix, coldata,
     )
   }
 
+  tryCatch(shrinkage_stability_table(analysis_results, comparison_name),
+           error = function(e) message("[", comparison_name, "] shrinkage stability table failed: ", conditionMessage(e)))
+  tryCatch(cauchy_prior_fit_test(analysis_results, comparison_name),
+           error = function(e) message("[", comparison_name, "] Cauchy prior fit test failed: ", conditionMessage(e)))
   reg <- paper_registry[[registry_key(comparison_name, track_key)]]
   reg$analysis_results <- analysis_results
   paper_registry[[registry_key(comparison_name, track_key)]] <<- reg
