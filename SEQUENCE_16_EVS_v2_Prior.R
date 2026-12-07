@@ -2680,8 +2680,9 @@ build_eigenvector_split <- function(count_matrix, coldata, track_key, record = T
 # (both peaks integrated, so it does not jump between modes), the posterior mean,
 # and whether the posterior has a second peak at least 10% as high as the first.
 posterior_lfc_diagnostic <- function(dds, prior_scale_ln, rows, grid_log2 = seq(-12, 12, by = 0.05)) {
-  out <- data.frame(feature_id = rows, post_p_abs_lfc_gt1 = NA_real_, post_mean_lfc = NA_real_,
-                    posterior_bimodal = NA, stringsAsFactors = FALSE)
+  k0 <- length(rows)
+  out <- data.frame(feature_id = as.character(rows), post_p_abs_lfc_gt1 = rep(NA_real_, k0), post_mean_lfc = rep(NA_real_, k0),
+                    posterior_bimodal = rep(NA, k0), stringsAsFactors = FALSE)
   if (!length(rows) || !is.finite(prior_scale_ln) || prior_scale_ln <= 0) return(out)
   y <- DESeq2::counts(dds)[rows, , drop = FALSE]; s <- DESeq2::sizeFactors(dds)
   a <- DESeq2::dispersions(dds)[match(rows, rownames(dds))]
@@ -3674,7 +3675,7 @@ export_comparison_manuscript_tables <- function(comparison_name) {
       PAS_tested = nrow(df),
       Std = sum(df$standard_flag, na.rm = TRUE),
       Std_apeglm = sum(df$standard_flag_apeglm, na.rm = TRUE),
-      Std_ashr = if (ASHR_ON) sum(df$standard_flag_ashr, na.rm = TRUE),
+      Std_ashr = if (ASHR_ON) sum(df$standard_flag_ashr, na.rm = TRUE) else NA_integer_,
       Strong = sum(df$strong_cnh_flag, na.rm = TRUE),
       Weak = sum(df$weak_significant_flag, na.rm = TRUE),
       HBFSS = sum(df$hbfss_flag, na.rm = TRUE),
@@ -3807,7 +3808,7 @@ build_overall_manuscript_summary <- function() {
         PAS_tested = nrow(df),
         Std = sum(df$standard_flag, na.rm = TRUE),
         Std_apeglm = sum(df$standard_flag_apeglm, na.rm = TRUE),
-        Std_ashr = if (ASHR_ON) sum(df$standard_flag_ashr, na.rm = TRUE),
+        Std_ashr = if (ASHR_ON) sum(df$standard_flag_ashr, na.rm = TRUE) else NA_integer_,
         Strong = sum(df$strong_cnh_flag, na.rm = TRUE),
         Weak = sum(df$weak_significant_flag, na.rm = TRUE),
         HBFSS = sum(df$hbfss_flag, na.rm = TRUE),
