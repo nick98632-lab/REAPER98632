@@ -7,8 +7,7 @@ PIPELINE_BUILD <- "SEQUENCE_JOURNAL_READY_2026-12-11_FINAL"
 # power dispersion trends
 # =============================================================================
 # Run (from the repository folder):
-#   Rscript SEQUENCE_16_EVS_v2_Prior.R                                   (main and additional analyses)
-#   SEQUENCE_VALIDATION=1 Rscript SEQUENCE_16_EVS_v2_Prior.R             (with validation)
+#   Rscript SEQUENCE_16_EVS_v2_Prior.R
 # Input: data/WTTS-Seq_2022.2_DE_raw_read_numbers.csv and
 #   data/3aTWAS_genes_of_11_brain_disorders.csv; validation also reads
 #   data/GSE151173_PAS_RAW_Table.txt.gz,
@@ -49,22 +48,18 @@ PIPELINE_BUILD <- "SEQUENCE_JOURNAL_READY_2026-12-11_FINAL"
 #   6. Figures and tables; 3'aTWAS ortholog overlap.
 #   7. Additional analyses: DESeq2-default and edgeR robust QL comparators,
 #      the published analysis reproduced (raw-count PCA, square cut at
-#      k = 5,000; compared PAS by PAS, including the paper's Table 3), APA
-#      (edgeR diffSpliceDGE), 3'aTWAS enrichment (Firth logistic), 40-sample
-#      time-course model, and validation (simulation, GSE151173 real-data null
+#      k = 5,000; compared PAS by PAS, including the paper's Table 3),
+#      poly(A)-site usage (DEXSeq) at each time, among each data set's
+#      significant PASs and over the 40-animal time course, and validation
+#      (simulation, GSE151173 real-data null
 #      splits, leave one animal out per group, pooled-versus-split bootstrap,
 #      external GSE100349 and GSE151173 replication, and the yeast 48-replicate
 #      benchmark).
 #   8. Run records (Run_Info: sessionInfo, package versions, input MD5s,
 #      settings, renv.lock).
 #
-# ENVIRONMENT SETTINGS (defaults in brackets): SEQUENCE_COMPARISONS [all four],
-#   SEQUENCE_EXTRA [1], SEQUENCE_VALIDATION [0, off], SEQUENCE_SIM_REPS [10],
-#   SEQUENCE_SIM_BASE [RT4_ZT10], SEQUENCE_NULL_SPLITS [60],
-#   SEQUENCE_STABILITY_SUBSETS [25], SEQUENCE_SPLIT_BOOT [19],
-#   SEQUENCE_EXTERNAL [1], SEQUENCE_REPLICATION_SPLITS [10], SEQUENCE_YEAST [1],
-#   SEQUENCE_YEAST_SUBSAMPLES [30], SEQUENCE_YEAST_NULL_SPLITS [30],
-#   SEQUENCE_EXTERNAL_LIVER / SEQUENCE_EXTERNAL_WTTS [data/...].
+# NO SETTINGS: one run performs the complete analysis (all four comparisons,
+#   additional analyses and validation) with the fixed choices above.
 #
 # METHODS TEXT: MANUSCRIPT_METHODS (below) is the manuscript Methods with its
 # references; it is written to Methods_Manuscript.md in every run, followed by
@@ -115,7 +110,7 @@ MANUSCRIPT_METHODS <- c(
   "",
   "## Differential PAS abundance",
   "",
-  "For each comparison, three views are analysed with DESeq2: the Original (all PASs, no EVS), the Leading Edge and the Remainder [4]. Each view receives its raw counts and is analysed independently: its own median-of-ratios size factors, gene-wise dispersions, power trend and MAP dispersions, and a Wald test of the treatment coefficient (control as reference; betaPrior = FALSE). Benjamini–Hochberg (BH) adjustment is applied within each view [14], with DESeq2's default Cook's-distance flagging of outlying samples [15] and independent filtering on the mean of normalized counts [16]. Independent filtering removes low-mean PASs, which have little power, before BH; DESeq2 chooses the cut on the mean as the one that maximizes the number of BH discoveries at α. Chosen separately in each view, the cut depends on that view's mean distribution rather than on which PASs can be tested: the Leading Edge has few near-zero PASs, so the search continues into PASs with real power (at 4 h it cut the Leading Edge at a mean of 11.3, removing 31% of the part including 33 PASs with p < 0.01, against 1.8 in the Original and the Remainder). The cut is therefore chosen once per comparison, by DESeq2's own rule, on the Original (all PASs), and the same PASs (Original mean of normalized counts at or above the cut) are tested in every view; the Original's results are DESeq2's defaults. Standard, Strong and Weak each use the Original's cut for their own test, and the cuts are reported in Table_Independent_Filtering. Filtering does not affect HBFSS, which uses the empirical p-values of all PASs.",
+  "For each comparison, three views are analysed with DESeq2: the Original (all PASs, no EVS), the Leading Edge and the Remainder [4]. Each view receives its raw counts and is analysed independently: its own median-of-ratios size factors, gene-wise dispersions, power trend and MAP dispersions, and a Wald test of the treatment coefficient (control as reference; betaPrior = FALSE). Benjamini–Hochberg (BH) adjustment is applied within each view [14], with DESeq2's default Cook's-distance flagging of outlying samples [15] and independent filtering on the mean of normalized counts [16]. Independent filtering removes low-mean PASs, which have little power, before BH; DESeq2 chooses the cut on the mean as the one that maximizes the number of BH discoveries at α. Chosen separately in each view, the cut depends on that view's mean distribution rather than on which PASs can be tested: the Leading Edge has few near-zero PASs, so the search continues into PASs with real power (at 4 h it cut the Leading Edge at a mean of 11.3, removing 31% of the part including 33 PASs with p < 0.01, against 1.8 in the Original and the Remainder). The cut is therefore chosen once per comparison, by DESeq2's own rule, on the Original (all PASs), and the same PASs (Original mean of normalized counts at or above the cut) are tested in every view; the Original's results are DESeq2's defaults. Standard, Strong and Weak each use the Original's cut for their own test, and the cuts are reported in Table_Independent_Filtering. HBFSS is computed on the PASs kept by the Original's cut, the same tested PASs as the Standard call (Empirical null, higher criticism and HBFSS).",
   "",
   "Three tests are reported for every view. Standard: ordinary two-sided Wald test, BH < 0.10, and |shrunken log₂ fold change| ≥ 1. Strong: DESeq2's test of |log₂FC| > 1 (lfcThreshold = 1, altHypothesis = greaterAbs), BH < 0.10, and |shrunken log₂FC| ≥ 1 [4]. Weak: DESeq2's test of |log₂FC| < 1 (altHypothesis = lessAbs), whose p-value is the larger of the two one-sided p-values, an intersection–union test [17, 18]; Weak support requires BH < 0.20 and |shrunken log₂FC| < 1, and a final Weak call additionally requires HBFSS significance (below). Strong and Weak test composite null hypotheses on the effect size, following Love et al. [4]. Strong (H₀: |β| ≤ 1) rules an effect in: rejection shows that the change exceeds |log₂FC| = 1. Weak (H₀: |β| ≥ 1) rules an effect out: rejection shows that the change is too small to matter. Failure to reject either null is not evidence of the opposite; it means the data do not resolve whether the effect is above or below the boundary. Standard and Strong calls cannot overlap Weak calls, which the pipeline checks.",
   "",
@@ -123,7 +118,7 @@ MANUSCRIPT_METHODS <- c(
   "",
   "## Empirical null, higher criticism and HBFSS",
   "",
-  "Within each view, the Wald statistics of the PASs DESeq2 tests (those kept by independent filtering and with a p-value, so Cook's outliers are excluded) are supplied to fdrtool (statistic = normal, cutoff method fndr), which fits an empirical null distribution and returns empirical p-values [21, 22]; these are kept separate from DESeq2's p-values. Filtered low-count PASs are left out of the fit because their Wald statistics are compressed toward zero and would narrow the null, making every other PAS's empirical p-value too small; like their BH-adjusted p-values, their empirical p-values and HBFSS scores are not computed, so HBFSS and the Standard call are made on the same tested PASs. Each view's null, threshold and BH adjustment are estimated within that view, because a single analysis applied to tests of differing structure can hide real effects in one class and inflate null ones in another [23]; the dispersion, prior and empirical-null differences between the Leading Edge and the Remainder are that case. Higher criticism scores (fdrtool hc.score) are computed on the sorted empirical p-values and maximized over the smallest ⌈0.10 n⌉ of them [24, 25]; the empirical p-value at the maximum is the view's threshold HCp, cross-checked against fdrtool's hc.thresh (α₀ = 0.10). A non-positive maximum gives no threshold and no HBFSS calls in that view. For each PAS, HBFSS = |shrunken log₂FC| × [−log₁₀(empirical p)], and a PAS is HBFSS-significant when HBFSS > Hτ = −log₁₀(HCp) × c, with c = 1. HCp is used only to set Hτ and is not applied as a second gate. HBFSS is a prioritization score without a claimed FDR. Overlap is the number of HBFSS-significant PASs that also meet Standard, Strong or Weak support; it is a comparison quantity, not a separate test.",
+  "Within each view, the Wald statistics of the PASs DESeq2 tests (those kept by independent filtering and with a p-value, so Cook's outliers are excluded) are supplied to fdrtool (statistic = normal, cutoff method fndr), which fits an empirical null distribution and returns empirical p-values [21, 22]; these are kept separate from DESeq2's p-values. Filtered low-count PASs are left out of the fit for two reasons tied to how fdrtool works. First, fdrtool estimates the null by truncated maximum likelihood on the central statistics, below a cut-off chosen by the false non-discovery rate, and uses the total number of statistics only for the null proportion η₀ [21]; the Wald statistics of low-count PASs are compressed toward zero by the discreteness of small counts, lie in exactly that central region, and would narrow the fitted null, making every other PAS's empirical p-value too small. Second, fdrtool's modified Grenander estimator assumes a monotonically decreasing density of p-values [21]; the compressed statistics give p-values that accumulate near 1 and break that shape. Removing them is valid for the same reason as DESeq2's independent filtering: the filter statistic, the mean of normalized counts, is independent of the test statistic under the null [16]. Within a view the empirical p-value is a monotone function of |z|, so the removal does not reorder the remaining PASs; it changes the fitted null width and η₀, and the higher-criticism threshold is recomputed on the same tested set. Like their BH-adjusted p-values, the filtered PASs' empirical p-values and HBFSS scores are not computed, so HBFSS and the Standard call are made on the same tested PASs. Each view's null, threshold and BH adjustment are estimated within that view, because a single analysis applied to tests of differing structure can hide real effects in one class and inflate null ones in another [23]; the dispersion, prior and empirical-null differences between the Leading Edge and the Remainder are that case. Higher criticism scores (fdrtool hc.score) are computed on the sorted empirical p-values and maximized over the smallest ⌈0.10 n⌉ of them [24, 25]; the empirical p-value at the maximum is the view's threshold HCp, cross-checked against fdrtool's hc.thresh (α₀ = 0.10). A non-positive maximum gives no threshold and no HBFSS calls in that view. For each PAS, HBFSS = |shrunken log₂FC| × [−log₁₀(empirical p)], and a PAS is HBFSS-significant when HBFSS > Hτ = −log₁₀(HCp) × c, with c = 1. HCp is used only to set Hτ and is not applied as a second gate. HBFSS is a prioritization score without a claimed FDR. Overlap is the number of HBFSS-significant PASs that also meet Standard, Strong or Weak support; it is a comparison quantity, not a separate test.",
   "",
   "Rationale for HBFSS. Selecting PASs by a p-value threshold combined with a separate fold-change threshold is ad hoc [26]. Xiao et al. instead combined fold change and statistical significance into a single score, the π-value (|log fold change| × [−log₁₀ p]), which, compared with existing methods, selected differentially expressed genes more robustly, with the largest area under the receiver operating characteristic curve, and which they also applied to gene set enrichment analysis [26]. HBFSS has the same form, with each component estimated from the data. The fold change is apeglm's Bayesian shrunken estimate, which pulls imprecise estimates toward zero so that noise cannot produce a high score. The p-value is taken against an empirical null, which corrects a theoretical null that is too narrow or too wide. The threshold Hτ is set by higher criticism from the view's own p-values. The boundary is therefore hyperbolic: a large effect passes with moderate significance, and a small effect only with strong significance, so the score is sensitive to large changes and specific for small ones. The shrinkage is designed to attenuate false discoveries, and the empirical null both false discoveries and false non-discoveries. No threshold is chosen for any data set; the design constants (c = 1, the higher-criticism search over the smallest 10% of p-values, α₀ = 0.10) are fixed in advance.",
   "",
@@ -135,27 +130,25 @@ MANUSCRIPT_METHODS <- c(
   "",
   "## Figures",
   "",
-  "Volcano plots show the shrunken log₂ fold change against −log₁₀(empirical p) for every view of a comparison on a common vertical scale. Standard, Strong, Weak and HBFSS calls are drawn as separate markers (Standard green diamond, Strong red square, Weak blue triangle, HBFSS purple star); Standard, Strong and Weak calls are decided by their own DESeq2 tests and only placed on these axes for comparison. The HBFSS boundary, −log₁₀ p = Hτ/|log₂FC|, the HCp line and the |log₂FC| = 1 lines are drawn, and at most ten called PASs per panel are labelled by gene symbol. Further figures show the PCA summaries, each PAS's position on the two conditions' |PC1| loadings and on their rank scores, coloured by EVS class, with the chosen boundary and the ten Leading Edge Standard calls with the largest loading labelled by gene (Figure_EVS_KP_Split), discovery counts, 3′aTWAS overlap, APA (Figure A1), 3′aTWAS enrichment (Figure T1), the time-course model (Figure C1), the simulation (Figure V1) and the yeast ROC benchmark (Figure V4).",
+  "Volcano plots show the shrunken log₂ fold change against −log₁₀(empirical p) for every view of a comparison on a common vertical scale. Standard, Strong, Weak and HBFSS calls are drawn as separate markers (Standard green diamond, Strong red square, Weak blue triangle, HBFSS purple star); Standard, Strong and Weak calls are decided by their own DESeq2 tests and only placed on these axes for comparison. The HBFSS boundary, −log₁₀ p = Hτ/|log₂FC|, the HCp line and the |log₂FC| = 1 lines are drawn, and at most ten called PASs per panel are labelled by gene symbol. Further figures show the PCA summaries, each PAS's position on the two conditions' |PC1| loadings and on their rank scores, coloured by EVS class, with the chosen boundary and the EVS Standard calls of both parts marked (Figure_EVS_KP_Split), discovery counts, the 3′aTWAS genes called in each view (Figure_TWAS_Gene_Support), poly(A)-site usage (Figure A1), usage among the significant PASs of each data set (Figure A2), the usage time course (Figure C1), the simulation (Figure V1) and the yeast ROC benchmark (Figure V4).",
   "",
   "## 3′aTWAS overlap",
   "",
   "Genes from the 3′UTR alternative polyadenylation transcriptome-wide association study (3′aTWAS) of 11 brain disorders [27] are mapped from human to rat with babelgene, which compiles orthology assertions from the HGNC Comparison of Orthology Predictions (at least one supporting source; all matches retained) [28]. Human symbols that match a rat WTTS gene symbol up to capitalization are added; every mapping records its source (babelgene or symbol). For every comparison and view, mapped genes are intersected with the Standard, Strong, Weak and HBFSS calls, and the tables report the human and rat symbols, the number of TWAS records and transcripts, the number of WTTS PASs in the gene and the supporting methods. Overlap is corroboration, not causal evidence, and no TWAS result is used to choose any setting.",
   "",
-  "## Alternative polyadenylation",
+  "## Alternative polyadenylation: poly(A)-site usage",
   "",
-  "APA is analysed separately from PAS abundance. Gene units are gene symbol, chromosome and strand, and PASs are ordered along the direction of transcription by peak coordinate. For each comparison, PASs of the Original analysis are used, with offsets from its DESeq2 size factors, in edgeR quasi-likelihood negative binomial models with robust dispersion estimation [29–33]. (i) Usage: for genes with at least two PASs, diffSpliceDGE tests each PAS against the gene's other PASs; gene-level p-values are Simes combinations [34], with BH across genes. (ii) Direction: within each gene, the two most used PASs with a mean normalized count of at least 5 each form a proximal/distal pair. RED is the treatment log₂ fold change of the distal PAS minus that of the proximal PAS, tested by diffSpliceDGE's gene-level test of the pair, with BH across genes (FDR < 0.10). Positive RED is a shift toward the distal site (longer 3′ end) and negative RED a shift toward the proximal site; whether either PAS lies in the Leading Edge is reported.",
+  "The APA analyses test usage, a PAS's share of the reads of its gene, rather than abundance, so that a change in which poly(A) site is used is separated from a change in the expression of the gene. Gene units are gene symbol, chromosome and strand; PASs are ordered along the direction of transcription by peak coordinate, and every gene unit with two or more PASs with reads is tested. Usage is tested with DEXSeq, which models the counts of each PAS against the counts of the other PASs of its gene in a negative binomial generalized linear model with a sample effect for each gene, so that any number of PASs per gene is handled and the expression of the gene cancels [29]; DEXSeq and edgeR's diffSplice were the most accurate methods for differential 3′ UTR usage in an independent benchmark [30]. diffSpliceDGE tests a single coefficient, so it cannot test the time-by-recovery interaction below, and DEXSeq is used for every usage test so that all usage results come from one method.",
   "",
-  "## 3′aTWAS enrichment",
+  "Each recovery time. For the ten animals of a comparison, the model ~ sample + exon + condition:exon is compared with ~ sample + exon by a likelihood-ratio test for each PAS (BH-adjusted p, PAS padj), and DEXSeq's gene-level q-value combines the PASs of each gene (gene q). The direction of a gene's change is measured by its usage-weighted PAS position, PI = Σᵢ uᵢ (i − 1)/(m − 1), where uᵢ is the share of the gene's reads at its i-th PAS from 5′ to 3′ and m is its number of PASs (0: all reads at the most proximal PAS; 1: all at the most distal), averaged over the animals of each group. ΔPI = recovery − control is positive for a shift toward distal sites (longer 3′ end) and negative for a shift toward proximal sites (shorter 3′ end). Genes with gene q < 0.10 are reported as usage changes, by direction (Table_APA_Gene_Usage, Table_APA_PAS_Usage, Table_APA_Summary; Figure A1).",
   "",
-  "For each comparison, a gene-level outcome is regressed on the 3′aTWAS indicator (gene mapped from a 3′aTWAS gene, as above) by Firth's penalized-likelihood logistic regression (logistf), adjusting for log(1 + number of PASs) and log(1 + mean normalized count), with profile penalized-likelihood 95% intervals for the odds ratio [35, 36]. If logistf cannot be installed, ordinary logistic regression with Wald intervals is used and labelled as such. Outcomes are differential APA (any gene unit with Simes FDR < 0.10) and a Standard call at any PAS of the gene, for the Original and for EVS (Leading Edge or Remainder), on one background: rat genes with a human ortholog in babelgene, or every annotated gene if that list is unavailable. A test with fewer than 10 genes, or without both outcomes or both indicator values, is reported as not estimable. BH is applied across all comparisons and outcomes.",
+  "Usage of the significant PASs. For each recovery time and data set (Original, EVS Leading Edge and Remainder together, and the published k = 5,000 reproduction), the Standard calls that lie in tested genes are compared with the other tested PASs for the share with a usage change (PAS padj < 0.10) by Fisher's exact test, with BH across all times and data sets; the direction of each usage change among the Standard calls is also reported (Table_APA_Significant_PAS_Usage; Figure A2). This asks how much of each data set's differential abundance reflects a change in which poly(A) site is used.",
   "",
-  "## Time-course model",
-  "",
-  "All 40 samples are analysed in one DESeq2 model, ~ time + condition + time:condition, in which time is the recovery time point with its own control group [4]. Experiment-wide size factors, the power trend and MAP dispersions are estimated as above for all PASs with any reads. The time-varying recovery effect is the likelihood-ratio test against ~ time + condition. The recovery effect at each time is the Wald test of the condition coefficient plus that time's interaction coefficient. Each set of tests is BH-adjusted (BH < 0.10). This model uses one dispersion population and is not used to choose any EVS setting.",
+  "Time course. All 40 animals are analysed together with ~ sample + exon + time:exon + condition:exon + time:condition:exon against the same model without time:condition:exon, a 3-degree-of-freedom likelihood-ratio test for PASs whose recovery effect on usage differs between 0, 2, 4 and 8 h; time is the recovery time point with its own control group. Gene q < 0.10 marks a time-varying usage effect, and ΔPI is reported for each time (Table_APA_TimeCourse_Gene, Table_APA_TimeCourse_PAS; Figure C1).",
   "",
   "## Comparator methods",
   "",
-  "Each comparison is also analysed with DESeq2 at its default settings (DESeq: own size factors, parametric trend, MAP dispersions, Wald test, independent filtering and Cook's flagging, the primary shrinkage with its own fitted prior) [4, 19, 20] and with edgeR robust quasi-likelihood (TMM normalization, robust empirical Bayes dispersions, quasi-likelihood F-test) [29–33, 37]. Both receive the Standard rule (BH < 0.10 and |log₂FC| ≥ 1, with shrunken fold changes for DESeq2 and edgeR's unshrunken fold changes). Calls and their overlap with the Original and EVS Standard calls are reported; the comparators are also applied in every external analysis below.",
+  "Each comparison is also analysed with DESeq2 at its default settings (DESeq: own size factors, parametric trend, MAP dispersions, Wald test, independent filtering and Cook's flagging, the primary shrinkage with its own fitted prior) [4, 19, 20] and with edgeR robust quasi-likelihood (TMM normalization, robust empirical Bayes dispersions, quasi-likelihood F-test) [31–36]. Both receive the Standard rule (BH < 0.10 and |log₂FC| ≥ 1, with shrunken fold changes for DESeq2 and edgeR's unshrunken fold changes). Calls and their overlap with the Original and EVS Standard calls are reported; the comparators are also applied in every external analysis below.",
   "",
   "## Comparison with the published analysis",
   "",
@@ -165,25 +158,25 @@ MANUSCRIPT_METHODS <- c(
   "",
   "Every validation analysis re-runs the complete procedure on its own counts (square-root ranking, k and p by the selected rule, the split, the three DESeq2 analyses with shrinkage priors as in the primary analysis (each view its own by default), and the tests); no ranking, k or dispersion is reused from the observed data. Label permutation of the observed data is not used, because permuting animals within a comparison dilutes real treatment effects without removing them.",
   "",
-  "(1) Simulation. Counts are drawn from the fitted Original model of one comparison (RT4 vs ZT10 by default): PAS means, size factors, and log dispersions drawn from a normal distribution centred on the fitted trend with the prior variance used in the analysis. A sample-level effect shared by the PASs of one gene (SD 0.10 on the log scale) induces dependence. Scenarios: no true changes; and 6% of PASs changed (|log₂FC| = 0.5, 1 and 2, 2% each, random sign) with one dispersion population, with the Leading Edge and Remainder trends as fitted, with continuous heterogeneity (an extra PAS-level log-dispersion shift, SD 0.8), and with the two populations assigned at random plus a latent sample factor on 10% of PASs that dominates PC1. Ten data sets per scenario by default. For the Original and EVS, the empirical FDR is the mean false discovery proportion of the Standard call (zero when there are no calls), with an empirical-Bernstein 95% interval, which keeps a non-zero width when every proportion is zero [38]. Power (share of true changes called) is reported overall and by effect size, with mean ± 1.96 SE; the same quantities are reported for BH < 0.10 without the fold-change gate, for HBFSS calls, and for Standard and HBFSS calls with the mode kept at unstable-mode PASs, so the effect of the posterior-mean rule on error and power is measured directly. The design follows Morris et al. [39].",
+  "(1) Simulation. Counts are drawn from the fitted Original model of one comparison (RT4 vs ZT10 by default): PAS means, size factors, and log dispersions drawn from a normal distribution centred on the fitted trend with the prior variance used in the analysis. A sample-level effect shared by the PASs of one gene (SD 0.10 on the log scale) induces dependence. Scenarios: no true changes; and 6% of PASs changed (|log₂FC| = 0.5, 1 and 2, 2% each, random sign) with one dispersion population, with the Leading Edge and Remainder trends as fitted, with continuous heterogeneity (an extra PAS-level log-dispersion shift, SD 0.8), and with the two populations assigned at random plus a latent sample factor on 10% of PASs that dominates PC1. Ten data sets per scenario by default. For the Original and EVS, the empirical FDR is the mean false discovery proportion of the Standard call (zero when there are no calls), with an empirical-Bernstein 95% interval, which keeps a non-zero width when every proportion is zero [37]. Power (share of true changes called) is reported overall and by effect size, with mean ± 1.96 SE; the same quantities are reported for BH < 0.10 without the fold-change gate, for HBFSS calls, and for Standard and HBFSS calls with the mode kept at unstable-mode PASs, so the effect of the posterior-mean rule on error and power is measured directly. The design follows Morris et al. [38].",
   "",
-  "(2) Real-data null. Wild-type mouse liver 3′ mRNA-seq (GEO GSE151173; six animals at each of six time points) [40, 41]. At each time point the six animals are split three versus three in all 10 distinct ways (60 splits). Genotype, time and tissue are identical, so every call is false. Reported per split and summarized per time point for the Original, EVS and both comparators: Standard calls, BH calls and the share of p-values below 0.05, and, for the Original and EVS, HBFSS calls and the Standard and HBFSS calls with the mode kept at unstable-mode PASs.",
+  "(2) Real-data null. Wild-type mouse liver 3′ mRNA-seq (GEO GSE151173; six animals at each of six time points) [39, 40]. At each time point the six animals are split three versus three in all 10 distinct ways (60 splits). Genotype, time and tissue are identical, so every call is false. Reported per split and summarized per time point for the Original, EVS and both comparators: Standard calls, BH calls and the share of p-values below 0.05, and, for the Original and EVS, HBFSS calls and the Standard and HBFSS calls with the mode kept at unstable-mode PASs.",
   "",
   "(3) Stability. For each comparison, every subset that leaves out one treated and one control animal (25 subsets) is re-analysed. Reported: k, Leading Edge size, its Jaccard similarity with the full-data Leading Edge, and the share of full-data EVS Standard calls reproduced (median and 2.5–97.5% range).",
   "",
-  "(4) Pooled versus split. Whether the data support two dispersion populations at all is tested by a parametric bootstrap of the complete adaptive procedure, because k is chosen and the ranking is learned from the data, so the fit gain has no standard reference distribution [42]. The statistic T is the largest fit gain S(k, p) over a coarse grid with the primary analysis's power-mean boundary (k in steps of 500; p ∈ {−∞, 0, 1, 2, 3, 4, 8, +∞}), searched identically for the observed and every simulated data set. B data sets (19 by default) are simulated from the comparison's fitted Original model under one dispersion population: DESeq2's fitted means (so true condition effects are kept), size factors and design, with log dispersions drawn from a normal distribution centred on the Original trend with DESeq2's prior variance. Each data set is re-ranked (square-root ranking, per-condition PC1) and re-scanned over the same (k, p) grid; dispersions are simulated about the Original's trend with the prior variance used in the analysis. With B_ok successful replicates (at least 80% required), p = (1 + #{T* ≥ T_obs})/(B_ok + 1) [43], and two populations are supported when p ≤ 0.05. EVS is reported whatever the result.",
+  "(4) Pooled versus split. Whether the data support two dispersion populations at all is tested by a parametric bootstrap of the complete adaptive procedure, because k is chosen and the ranking is learned from the data, so the fit gain has no standard reference distribution [41]. The statistic T is the largest fit gain S(k, p) over a coarse grid with the primary analysis's power-mean boundary (k in steps of 500; p ∈ {−∞, 0, 1, 2, 3, 4, 8, +∞}), searched identically for the observed and every simulated data set. B data sets (19 by default) are simulated from the comparison's fitted Original model under one dispersion population: DESeq2's fitted means (so true condition effects are kept), size factors and design, with log dispersions drawn from a normal distribution centred on the Original trend with DESeq2's prior variance. Each data set is re-ranked (square-root ranking, per-condition PC1) and re-scanned over the same (k, p) grid; dispersions are simulated about the Original's trend with the prior variance used in the analysis. With B_ok successful replicates (at least 80% required), p = (1 + #{T* ≥ T_obs})/(B_ok + 1) [42], and two populations are supported when p ≤ 0.05. EVS is reported whatever the result.",
   "",
-  "(5) External data. The frozen procedure, with nothing changed after these data were seen, and both comparators are applied to two independent public datasets. Sample identities, group sizes, unique PAS identifiers and integer counts are checked first. GEO GSE100349 (rat WTTS-seq, the same protocol and species as the primary study; Control versus OB, four animals per group; an unlabelled total row is removed) [44] has no known truth; reported are each method's calls, k* and the bootstrap test (4). GSE151173 wild-type ZT14 versus ZT02 (antiphase, prespecified) is analysed with all six animals per time point. It is also used for replication with independent animals: the animals are divided into two disjoint halves of three plus three (10 random divisions by default). Each method is applied to half A, and half B supplies a reference defined independently of EVS, the PASs called at BH < 0.10 by both DESeq2 default and edgeR. Reported for Standard and BH calls: the share of the reference recovered in half A, and the share of half-A calls with the same sign and p < 0.05 in half B under both comparators. The reference is built from conventional methods and can favour them; it is not ground truth.",
+  "(5) External data. The frozen procedure, with nothing changed after these data were seen, and both comparators are applied to two independent public datasets. Sample identities, group sizes, unique PAS identifiers and integer counts are checked first. GEO GSE100349 (rat WTTS-seq, the same protocol and species as the primary study; Control versus OB, four animals per group; an unlabelled total row is removed) [43] has no known truth; reported are each method's calls, k* and the bootstrap test (4). GSE151173 wild-type ZT14 versus ZT02 (antiphase, prespecified) is analysed with all six animals per time point. It is also used for replication with independent animals: the animals are divided into two disjoint halves of three plus three (10 random divisions by default). Each method is applied to half A, and half B supplies a reference defined independently of EVS, the PASs called at BH < 0.10 by both DESeq2 default and edgeR. Reported for Standard and BH calls: the share of the reference recovered in half A, and the share of half-A calls with the same sign and p < 0.05 in half B under both comparators. The reference is built from conventional methods and can favour them; it is not ground truth.",
   "",
-  "(6) Benchmark with independent truth. The 48-replicate yeast experiment (Saccharomyces cerevisiae wild type versus Δsnf2, gene-level counts for 7,126 features; ENA PRJEB5348) [45, 46] is used to measure false discoveries and power on real data. The replicates rejected by the original authors' quality control are removed (wild type 21, 22, 25, 28, 34 and 36; Δsnf2 6, 13, 25 and 35), leaving 42 and 44 clean replicates [45]. In each of 30 repetitions (default), five replicates per condition are drawn and every method is applied to them; the truth is defined from the held-out replicates (37 and 39), so it is independent of the data tested, as the genes at BH < 0.05 in both DESeq2 default and edgeR robust quasi-likelihood, with a large-effect subset at |log₂FC| ≥ 1. A call is false when its gene is not in the truth or its sign disagrees. Reported for Standard and BH calls: the empirical FDR (with an empirical-Bernstein interval [38]) and power overall and for large effects. For the Original and EVS, the same subsamples also evaluate HBFSS, in the manner of Xiao et al.'s receiver operating characteristic (ROC) comparison of the π-value [26]. Each gene is ranked by three scores: the HBFSS score relative to its view's threshold Hτ, significance alone (−log₁₀ p) and fold change alone (|shrunken log₂FC|); for each score the ROC curve (sensitivity, the share of true changes found, against 1 − specificity, the share of genes outside the truth that are called) and its area are averaged over subsamples (Table_Yeast_ROC, Table_Yeast_AUC). The Standard, BH and HBFSS calls are placed on the curves as operating points, and the share of false calls, sensitivity and specificity are reported for HBFSS calls, the calls HBFSS adds to Standard and their two borderline groups, and Weak calls, and for the calls with the mode kept at unstable-mode genes and the calls the posterior-mean rule adds (Table_Yeast_HBFSS_Groups; Figure V4). These show whether the PASs that HBFSS adds at the corners of Standard's rejection region are true changes. In addition, 30 sets of ten clean wild-type replicates are split five versus five, where every call is false. The truth is built from conventional methods and can favour them, and these data are whole-transcript gene counts with near-constant dispersion [45], so they test whether EVS keeps error control and power on data with little dispersion heterogeneity rather than its gains on PAS data.",
+  "(6) Benchmark with independent truth. The 48-replicate yeast experiment (Saccharomyces cerevisiae wild type versus Δsnf2, gene-level counts for 7,126 features; ENA PRJEB5348) [44, 45] is used to measure false discoveries and power on real data. The replicates rejected by the original authors' quality control are removed (wild type 21, 22, 25, 28, 34 and 36; Δsnf2 6, 13, 25 and 35), leaving 42 and 44 clean replicates [44]. In each of 30 repetitions (default), five replicates per condition are drawn and every method is applied to them; the truth is defined from the held-out replicates (37 and 39), so it is independent of the data tested, as the genes at BH < 0.05 in both DESeq2 default and edgeR robust quasi-likelihood, with a large-effect subset at |log₂FC| ≥ 1. A call is false when its gene is not in the truth or its sign disagrees. Reported for Standard and BH calls: the empirical FDR (with an empirical-Bernstein interval [37]) and power overall and for large effects. For the Original and EVS, the same subsamples also evaluate HBFSS, in the manner of Xiao et al.'s receiver operating characteristic (ROC) comparison of the π-value [26]. Each gene is ranked by three scores: the HBFSS score relative to its view's threshold Hτ, significance alone (−log₁₀ p) and fold change alone (|shrunken log₂FC|); for each score the ROC curve (sensitivity, the share of true changes found, against 1 − specificity, the share of genes outside the truth that are called) and its area are averaged over subsamples (Table_Yeast_ROC, Table_Yeast_AUC). The Standard, BH and HBFSS calls are placed on the curves as operating points, and the share of false calls, sensitivity and specificity are reported for HBFSS calls, the calls HBFSS adds to Standard and their two borderline groups, and Weak calls, and for the calls with the mode kept at unstable-mode genes and the calls the posterior-mean rule adds (Table_Yeast_HBFSS_Groups; Figure V4). These show whether the PASs that HBFSS adds at the corners of Standard's rejection region are true changes. In addition, 30 sets of ten clean wild-type replicates are split five versus five, where every call is false. The truth is built from conventional methods and can favour them, and these data are whole-transcript gene counts with near-constant dispersion [44], so they test whether EVS keeps error control and power on data with little dispersion heterogeneity rather than its gains on PAS data.",
   "",
   "## Software, output and reproducibility",
   "",
-  "The pipeline runs in R with DESeq2, apeglm, fdrtool, edgeR, logistf and babelgene [4, 19, 21, 28, 33, 35]. Settings are read from environment variables: SEQUENCE_COMPARISONS (all four by default; a subset is written to its own output folder), SEQUENCE_EXTRA (1; 0 skips the published reproduction, comparators, APA, 3′aTWAS enrichment and the time course), SEQUENCE_VALIDATION (0, off; 1 runs the validation stages, which run after the additional analyses and so require SEQUENCE_EXTRA = 1), SEQUENCE_SIM_REPS (10), SEQUENCE_SIM_BASE (RT4_ZT10), SEQUENCE_NULL_SPLITS (60), SEQUENCE_STABILITY_SUBSETS (25), SEQUENCE_SPLIT_BOOT (19), SEQUENCE_EXTERNAL (1), SEQUENCE_REPLICATION_SPLITS (10), SEQUENCE_YEAST (1), SEQUENCE_YEAST_SUBSAMPLES (30), SEQUENCE_YEAST_NULL_SPLITS (30), SEQUENCE_EXTERNAL_LIVER and SEQUENCE_EXTERNAL_WTTS (paths of the GSE151173 and GSE100349 count tables). Random numbers use fixed seeds. Each run writes into a staging directory that replaces the previous output directory (exports/sequence_journal_ready) only after the run completes, so a failed run leaves earlier results intact. The directory holds per-view result tables for every PAS, significant-site and method-count tables, the k-search tables, the apeglm prior scales, figures, a self-contained figure gallery (one HTML file with every figure embedded), two ZIP archives of all tables and all figures, and one ZIP archive per data set (SEQUENCE_DATASET_Original, SEQUENCE_DATASET_EVS and SEQUENCE_DATASET_Published_k5000), each holding that data set's full results, call counts, significant sites, 3′aTWAS genes, volcano plots and data-set-specific tables and figures. A Run_Info folder records sessionInfo(), every loaded package with its version and source, the size and MD5 checksum of every input file, the settings, seed and run time, and an renv lockfile (renv.lock, restorable with renv::restore()) when renv is installed [47]. Raw data, annotations, TWAS inputs and code are never modified.",
+  "The pipeline runs in R with DESeq2, apeglm, fdrtool, edgeR, DEXSeq and babelgene [4, 19, 21, 28, 29, 35]. The pipeline has no run-time settings: one run performs the complete analysis of all four comparisons, the additional analyses and the validation. Random numbers use fixed seeds. Each run writes into a staging directory that replaces the previous output directory (exports/sequence_journal_ready) only after the run completes, so a failed run leaves earlier results intact. The directory holds per-view result tables for every PAS, significant-site and method-count tables, the k-search tables, the apeglm prior scales, figures, a self-contained figure gallery (one HTML file with every figure embedded), two ZIP archives of all tables and all figures, and one ZIP archive per data set (SEQUENCE_DATASET_Original, SEQUENCE_DATASET_EVS and SEQUENCE_DATASET_Published_k5000), each holding that data set's full results, call counts, significant sites, 3′aTWAS genes, volcano plots and data-set-specific tables and figures. A Run_Info folder records sessionInfo(), every loaded package with its version and source, the size and MD5 checksum of every input file, the settings, seed and run time, and an renv lockfile (renv.lock, restorable with renv::restore()) when renv is installed [46]. Raw data, annotations, TWAS inputs and code are never modified.",
   "",
   "## Limitations",
   "",
-  "EVS chooses its partition and k from the counts it tests, and the Leading Edge and Remainder are BH-adjusted separately, so the nominal FDR of EVS is not guaranteed by theory; it rests on the empirical validation, whose precision depends on the number of simulated data sets and null splits. The simulation uses parameters fitted to one comparison. The real-data null comes from another species, tissue and protocol, with three animals per group. The external rat dataset has four animals per group and no known truth, and neither external dataset is a sleep-deprivation study, so they test error control and reproducibility rather than the biological findings. The pooled-versus-split bootstrap with 19 replicates can reach p = 0.05 only when no replicate equals or exceeds the observed statistic. For low-count PASs the posterior of the shrunken fold change can have two peaks, or a spike and a hump of nearly equal height; the mode apeglm's optimizer returns is checked and corrected, and an unstable mode is replaced by the posterior mean (Differential PAS abundance). The posterior-mean rule mainly adds calls; its effect on error is measured in the validation rather than guaranteed. PASs whose stable posterior lies across |log₂FC| = 1 remain sensitive to their dispersion estimate, and their Standard call can change between analyses (flagged, Table_Shrinkage_Stability). The time-course model uses one dispersion population. Without a transcript annotation, APA shifts are reported as distal/proximal switching rather than 3′UTR lengthening or shortening. The 10% and 20% FDR levels are prespecified. The corner k is chosen within the fit band by the number of BH discoveries (Choice of k and p), a rule applied identically in validation; no 3′aTWAS result, published site or other biological outcome was used to choose any setting.",
+  "EVS chooses its partition and k from the counts it tests, and the Leading Edge and Remainder are BH-adjusted separately, so the nominal FDR of EVS is not guaranteed by theory; it rests on the empirical validation, whose precision depends on the number of simulated data sets and null splits. The simulation uses parameters fitted to one comparison. The real-data null comes from another species, tissue and protocol, with three animals per group. The external rat dataset has four animals per group and no known truth, and neither external dataset is a sleep-deprivation study, so they test error control and reproducibility rather than the biological findings. The pooled-versus-split bootstrap with 19 replicates can reach p = 0.05 only when no replicate equals or exceeds the observed statistic. For low-count PASs the posterior of the shrunken fold change can have two peaks, or a spike and a hump of nearly equal height; the mode apeglm's optimizer returns is checked and corrected, and an unstable mode is replaced by the posterior mean (Differential PAS abundance). The posterior-mean rule mainly adds calls; its effect on error is measured in the validation rather than guaranteed. PASs whose stable posterior lies across |log₂FC| = 1 remain sensitive to their dispersion estimate, and their Standard call can change between analyses (flagged, Table_Shrinkage_Stability). The usage analyses use the full counts without the EVS split, because usage compares PASs within a gene and the split assigns PASs of one gene to different parts. Without a transcript annotation, usage shifts are reported as shifts toward distal or proximal sites rather than 3′UTR lengthening or shortening, and PASs in different terminal exons of a gene are treated alike. The 10% and 20% FDR levels are prespecified. The corner k is chosen within the fit band by the number of BH discoveries (Choice of k and p), a rule applied identically in validation; no 3′aTWAS result, published site or other biological outcome was used to choose any setting.",
   "",
   "# References",
   "1. Flores CC, Pasetto NA, Wang H, Dimitrov AG, Davis JF, Jiang Z, Davis CJ, Gerstner JR. Sleep and diurnal alternative polyadenylation sites associated with human APA-linked brain disorders. npj Biological Timing and Sleep. 2024;1:11. https://doi.org/10.1038/s44323-024-00012-2",
@@ -214,25 +207,24 @@ MANUSCRIPT_METHODS <- c(
   "26. Xiao Y, Hsiao TH, Suresh U, Chen HI, Wu X, Wolf SE, Chen Y. A novel significance score for gene selection and ranking. Bioinformatics. 2014;30(6):801–807. https://doi.org/10.1093/bioinformatics/btr671",
   "27. Cui Y, Arnold FJ, Peng F, Wang D, Li JS, Michels S, Wagner EJ, La Spada AR, Li W. Alternative polyadenylation transcriptome-wide association study identifies APA-linked susceptibility genes in brain disorders. Nature Communications. 2023;14:583. https://doi.org/10.1038/s41467-023-36311-8",
   "28. Dolgalev I. babelgene: gene orthologs for model organisms in a tidy data format. R package version 22.9; 2022. https://doi.org/10.32614/CRAN.package.babelgene",
-  "29. Robinson MD, McCarthy DJ, Smyth GK. edgeR: a Bioconductor package for differential expression analysis of digital gene expression data. Bioinformatics. 2010;26:139–140. https://doi.org/10.1093/bioinformatics/btp616",
-  "30. Lund SP, Nettleton D, McCarthy DJ, Smyth GK. Detecting differential expression in RNA-sequence data using quasi-likelihood with shrunken dispersion estimates. Statistical Applications in Genetics and Molecular Biology. 2012;11(5). https://doi.org/10.1515/1544-6115.1826",
-  "31. Chen Y, Lun ATL, Smyth GK. From reads to genes to pathways: differential expression analysis of RNA-Seq experiments using Rsubread and the edgeR quasi-likelihood pipeline. F1000Research. 2016;5:1438. https://doi.org/10.12688/f1000research.8987.2",
-  "32. Phipson B, Lee S, Majewski IJ, Alexander WS, Smyth GK. Robust hyperparameter estimation protects against hypervariable genes and improves power to detect differential expression. Annals of Applied Statistics. 2016;10:946–963. https://doi.org/10.1214/16-AOAS920",
-  "33. Chen Y, Chen L, Lun ATL, Baldoni PL, Smyth GK. edgeR v4: powerful differential analysis of sequencing data with expanded functionality and improved support for small counts and larger datasets. Nucleic Acids Research. 2025;53:gkaf018. https://doi.org/10.1093/nar/gkaf018",
-  "34. Simes RJ. An improved Bonferroni procedure for multiple tests of significance. Biometrika. 1986;73:751–754. https://doi.org/10.1093/biomet/73.3.751",
-  "35. Firth D. Bias reduction of maximum likelihood estimates. Biometrika. 1993;80:27–38. https://doi.org/10.1093/biomet/80.1.27",
-  "36. Heinze G, Schemper M. A solution to the problem of separation in logistic regression. Statistics in Medicine. 2002;21:2409–2419. https://doi.org/10.1002/sim.1047",
-  "37. Robinson MD, Oshlack A. A scaling normalization method for differential expression analysis of RNA-seq data. Genome Biology. 2010;11:R25. https://doi.org/10.1186/gb-2010-11-3-r25",
-  "38. Maurer A, Pontil M. Empirical Bernstein bounds and sample variance penalization. Proceedings of the 22nd Conference on Learning Theory (COLT). 2009. https://arxiv.org/abs/0907.3740",
-  "39. Morris TP, White IR, Crowther MJ. Using simulation studies to evaluate statistical methods. Statistics in Medicine. 2019;38:2074–2102. https://doi.org/10.1002/sim.8086",
-  "40. Greenwell BJ, Beytebiere JR, Lamb TM, Bell-Pedersen D, Merlin C, Menet JS. Isoform-specific regulation of rhythmic gene expression by alternative polyadenylation. bioRxiv. 2020. https://doi.org/10.1101/2020.12.12.422514",
-  "41. NCBI Gene Expression Omnibus GSE151173. Investigation of diurnal polyadenylation site usage reveals differential regulation in the transcription of gene isoforms (mouse liver 3′ mRNA-seq). https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE151173",
-  "42. McLachlan GJ. On bootstrapping the likelihood ratio test statistic for the number of components in a normal mixture. Journal of the Royal Statistical Society Series C (Applied Statistics). 1987;36:318–324. https://doi.org/10.2307/2347790",
-  "43. Phipson B, Smyth GK. Permutation p-values should never be zero: calculating exact p-values when permutations are randomly drawn. Statistical Applications in Genetics and Molecular Biology. 2010;9:39. https://doi.org/10.2202/1544-6115.1585",
-  "44. NCBI Gene Expression Omnibus GSE100349. WTTS-seq expression table, rat, Control and OB. https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE100349",
-  "45. Gierliński M, Cole C, Schofield P, Schurch NJ, Sherstnev A, Singh V, Wrobel N, Gharbi K, Simpson GG, Owen-Hughes T, Blaxter M, Barton GJ. Statistical models for RNA-seq data derived from a two-condition 48-replicate experiment. Bioinformatics. 2015;31:3625–3630. https://doi.org/10.1093/bioinformatics/btv425",
-  "46. Schurch NJ, Schofield P, Gierliński M, Cole C, Sherstnev A, Singh V, Wrobel N, Gharbi K, Simpson GG, Owen-Hughes T, Blaxter M, Barton GJ. How many biological replicates are needed in an RNA-seq experiment and which differential expression tool should you use? RNA. 2016;22:839–851. https://doi.org/10.1261/rna.053959.115",
-  "47. Ushey K, Wickham H. renv: project environments. R package. https://doi.org/10.32614/CRAN.package.renv"
+  "29. Anders S, Reyes A, Huber W. Detecting differential usage of exons from RNA-seq data. Genome Research. 2012;22:2008–2017. https://doi.org/10.1101/gr.133744.111",
+  "30. Gerber S, Schratt G, Germain PL. Streamlining differential exon and 3′ UTR usage with diffUTR. BMC Bioinformatics. 2021;22:189. https://doi.org/10.1186/s12859-021-04114-7",
+  "31. Robinson MD, McCarthy DJ, Smyth GK. edgeR: a Bioconductor package for differential expression analysis of digital gene expression data. Bioinformatics. 2010;26:139–140. https://doi.org/10.1093/bioinformatics/btp616",
+  "32. Lund SP, Nettleton D, McCarthy DJ, Smyth GK. Detecting differential expression in RNA-sequence data using quasi-likelihood with shrunken dispersion estimates. Statistical Applications in Genetics and Molecular Biology. 2012;11(5). https://doi.org/10.1515/1544-6115.1826",
+  "33. Chen Y, Lun ATL, Smyth GK. From reads to genes to pathways: differential expression analysis of RNA-Seq experiments using Rsubread and the edgeR quasi-likelihood pipeline. F1000Research. 2016;5:1438. https://doi.org/10.12688/f1000research.8987.2",
+  "34. Phipson B, Lee S, Majewski IJ, Alexander WS, Smyth GK. Robust hyperparameter estimation protects against hypervariable genes and improves power to detect differential expression. Annals of Applied Statistics. 2016;10:946–963. https://doi.org/10.1214/16-AOAS920",
+  "35. Chen Y, Chen L, Lun ATL, Baldoni PL, Smyth GK. edgeR v4: powerful differential analysis of sequencing data with expanded functionality and improved support for small counts and larger datasets. Nucleic Acids Research. 2025;53:gkaf018. https://doi.org/10.1093/nar/gkaf018",
+  "36. Robinson MD, Oshlack A. A scaling normalization method for differential expression analysis of RNA-seq data. Genome Biology. 2010;11:R25. https://doi.org/10.1186/gb-2010-11-3-r25",
+  "37. Maurer A, Pontil M. Empirical Bernstein bounds and sample variance penalization. Proceedings of the 22nd Conference on Learning Theory (COLT). 2009. https://arxiv.org/abs/0907.3740",
+  "38. Morris TP, White IR, Crowther MJ. Using simulation studies to evaluate statistical methods. Statistics in Medicine. 2019;38:2074–2102. https://doi.org/10.1002/sim.8086",
+  "39. Greenwell BJ, Beytebiere JR, Lamb TM, Bell-Pedersen D, Merlin C, Menet JS. Isoform-specific regulation of rhythmic gene expression by alternative polyadenylation. bioRxiv. 2020. https://doi.org/10.1101/2020.12.12.422514",
+  "40. NCBI Gene Expression Omnibus GSE151173. Investigation of diurnal polyadenylation site usage reveals differential regulation in the transcription of gene isoforms (mouse liver 3′ mRNA-seq). https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE151173",
+  "41. McLachlan GJ. On bootstrapping the likelihood ratio test statistic for the number of components in a normal mixture. Journal of the Royal Statistical Society Series C (Applied Statistics). 1987;36:318–324. https://doi.org/10.2307/2347790",
+  "42. Phipson B, Smyth GK. Permutation p-values should never be zero: calculating exact p-values when permutations are randomly drawn. Statistical Applications in Genetics and Molecular Biology. 2010;9:39. https://doi.org/10.2202/1544-6115.1585",
+  "43. NCBI Gene Expression Omnibus GSE100349. WTTS-seq expression table, rat, Control and OB. https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE100349",
+  "44. Gierliński M, Cole C, Schofield P, Schurch NJ, Sherstnev A, Singh V, Wrobel N, Gharbi K, Simpson GG, Owen-Hughes T, Blaxter M, Barton GJ. Statistical models for RNA-seq data derived from a two-condition 48-replicate experiment. Bioinformatics. 2015;31:3625–3630. https://doi.org/10.1093/bioinformatics/btv425",
+  "45. Schurch NJ, Schofield P, Gierliński M, Cole C, Sherstnev A, Singh V, Wrobel N, Gharbi K, Simpson GG, Owen-Hughes T, Blaxter M, Barton GJ. How many biological replicates are needed in an RNA-seq experiment and which differential expression tool should you use? RNA. 2016;22:839–851. https://doi.org/10.1261/rna.053959.115",
+  "46. Ushey K, Wickham H. renv: project environments. R package. https://doi.org/10.32614/CRAN.package.renv"
 )
 
 required_packages <- c(
@@ -343,21 +335,16 @@ top_n_target <- 5000L
 # (k, p) is chosen by the dispersion fit gain over a grid, refined around its
 # maximum (evs_kp_k); then, at that p, k is moved to the most BH calls within
 # the band of k whose fit gain is at least KP_FIT_BAND (0.99) of the maximum.
-EVS_K_METHOD <- "kp"
-EVS_SHAPE <- "power"
 KP_FIT_BAND <- 0.99
-RANK_ON <- "sqrt"
 # Each view fits its own apeglm prior scale.
-# Trend centre: the fitted power trend multiplied by exp(-tau^2 / 2), tau^2 being
-# the view's estimated prior variance of the log dispersions, so that the trend
-# sits at the centre (median) of the log-normal prior.
-TREND_CENTRE <- "median"
+# Trend centre: the fitted power trend is multiplied by exp(-tau^2 / 2), tau^2
+# being the view's estimated prior variance of the log dispersions, so that the
+# trend sits at the centre (median) of the log-normal prior (fit_view_trend).
 KP_P_GRID <- c(-Inf, -8, -4, -2, -1, -0.5, 0, 0.5, 1, 1.5, 2, 2.5, 3, 4, 6, 8, Inf)
 ape_prior_rows <- list()
 # Shrinkage of the fold change for the effect gates, HBFSS and figures: apeglm
 # (Cauchy prior, fitted per view).
-SHRINK_METHOD <- "apeglm"
-SHRINK_LABEL <- SHRINK_METHOD
+SHRINK_LABEL <- "apeglm"
 evs_k_cache <- list()
 EVS_CALLS_MIN_SIDE <- 500L
 EVS_CALLS_STEPS <- c(500L, 250L, 100L, 50L, 25L, 10L, 5L)
@@ -380,9 +367,6 @@ n_top_labels_volcano <- 20L
 # paper-ready figure panels into the manuscript output tree.
 # Tables are deliberately concise: significant sites plus compact method/count
 # summaries, with the unsplit Original dataset represented once.
-EXPORT_ONLY_PAPER_FIGURES <- FALSE
-EXPORT_SUPPORT_FIGURES <- TRUE
-EXPORT_INDIVIDUAL_VIEW_FIGURES <- FALSE
 
 # -----------------------------------------------------------------------------
 # Statistical decision rules
@@ -437,18 +421,14 @@ ORIGINAL_TRACK <- "vst_evs"   # the Original (No EVS) analysis is run once, insi
 
 analysis_view_levels <- c("Original (No EVS)",
                           as.vector(t(outer(unname(track_short[EVS_TRACKS]), c("Lead", "Rem"), paste))))
-# Display names used in every figure (tables keep analysis_view_levels).
 view_short <- stats::setNames(c("Orig", as.vector(t(outer(unname(track_abbr[EVS_TRACKS]), c("Lead", "Rem"), paste, sep = "-")))),
                               analysis_view_levels)
 panel_ncol <- function(n) min(n, 6L)
-# Display name of a comparison in figure titles: "RT4_ZT10", "R4_vs_ZT10" or
-# "R4_vs_ZT10_EVS" -> "RT4_ZT10", the same form in every figure.
+# Comparison name as used in every other figure: "R4_vs_ZT10_EVS" -> "RT4_ZT10".
 comparison_label <- function(x) {
-  vapply(as.character(x), function(s) {
-    s0 <- sub("_EVS$", "", s)
-    m <- regmatches(s0, regexec("^RT?([0-9]+)(?:_vs)?_ZT([0-9]+)$", s0, perl = TRUE))[[1]]
-    if (length(m) == 3L) sprintf("RT%s_ZT%s", m[2], m[3]) else s
-  }, character(1), USE.NAMES = FALSE)
+  s0 <- sub("_EVS$", "", as.character(x))
+  m <- regmatches(s0, regexec("^RT?([0-9]+)_vs_ZT([0-9]+)$", s0))[[1]]
+  if (length(m) == 3L) sprintf("RT%s_ZT%s", m[2], m[3]) else s0
 }
 panel_nrow <- function(n) ceiling(n / panel_ncol(n))
 
@@ -511,17 +491,6 @@ comparison_table <- data.frame(
   group2_prefix   = c("ZT6", "ZT8", "ZT10", "ZT14"),
   stringsAsFactors = FALSE
 )
-# SEQUENCE_COMPARISONS (comma-separated, e.g. RT4_ZT10): run only these
-# comparisons. A subset run writes to its own output folder (suffix _only_...)
-# so it never replaces the full results.
-RUN_COMPARISONS <- trimws(strsplit(Sys.getenv("SEQUENCE_COMPARISONS", ""), ",")[[1]])
-RUN_COMPARISONS <- RUN_COMPARISONS[nzchar(RUN_COMPARISONS)]
-if (length(RUN_COMPARISONS)) {
-  bad <- setdiff(RUN_COMPARISONS, comparison_table$comparison_name)
-  if (length(bad)) stop("SEQUENCE_COMPARISONS: unknown comparison(s) ", paste(bad, collapse = ", "),
-                        "; use ", paste(comparison_table$comparison_name, collapse = ", "))
-  comparison_table <- comparison_table[comparison_table$comparison_name %in% RUN_COMPARISONS, , drop = FALSE]
-}
 
 # -----------------------------------------------------------------------------
 # Repository and file helpers
@@ -596,8 +565,7 @@ repo_root <- find_repo_root()
 final_output_dir <- file.path(
   repo_root,
   "exports",
-  paste0("sequence_journal_ready",
-         if (length(RUN_COMPARISONS)) paste0("_only_", paste(comparison_table$comparison_name, collapse = "_")) else "")
+  "sequence_journal_ready"
 )
 output_dir <- paste0(final_output_dir, "_staging")
 progress_dir <- paste0(final_output_dir, "_progress")
@@ -619,28 +587,6 @@ paper_registry <- list()
 registry_key <- function(comparison_name, track_key) {
   paste(comparison_name, track_key, sep = "__")
 }
-
-should_write_figure <- function(path) {
-  if (!isTRUE(EXPORT_ONLY_PAPER_FIGURES)) {
-    return(TRUE)
-  }
-
-  target_dir <- normalizePath(
-    paper_fig_dir,
-    winslash = "/",
-    mustWork = FALSE
-  )
-
-  path_dir <- normalizePath(
-    dirname(path),
-    winslash = "/",
-    mustWork = FALSE
-  )
-
-  startsWith(path_dir, target_dir)
-}
-
-
 
 # -----------------------------------------------------------------------------
 # Generic numeric and string helpers
@@ -700,11 +646,10 @@ save_csv <- function(df, path) {
   write.csv(df, file = path, row.names = FALSE)
 }
 
+# PDF device that embeds Unicode symbols (†, τ, ≥); the default pdf() device
+# replaces them with "...".
+pdf_device <- function() if (isTRUE(capabilities("cairo"))) grDevices::cairo_pdf else grDevices::pdf
 save_grob <- function(g, path, width = 14.0, height = 8.5, dpi = figure_dpi, bg = "white") {
-  if (!should_write_figure(path)) {
-    return(invisible(NULL))
-  }
-
   ggplot2::ggsave(
     filename = path,
     plot = g,
@@ -713,7 +658,8 @@ save_grob <- function(g, path, width = 14.0, height = 8.5, dpi = figure_dpi, bg 
     dpi = dpi,
     units = "in",
     bg = bg,
-    limitsize = FALSE
+    limitsize = FALSE,
+    device = if (grepl("\\.pdf$", path, ignore.case = TRUE)) pdf_device() else NULL
   )
 }
 
@@ -1225,7 +1171,7 @@ GALLERY_TEMPLATE <- c(
 'const FIGS=__FIGS__;',
 'const ORDER=["EVS split","k-p fit gain","Discovery counts","Volcano","PCA","PC1 evidence","3′aTWAS","HBFSS threshold","Validation","APA","3′aTWAS enrichment","Time course","Other"];',
 'const WIDE=new Set(["k-p fit gain","Discovery counts","Volcano","PCA","3′aTWAS","Validation","APA","3′aTWAS enrichment","Time course"]);',
-'const secOf=n=>/EVS_KP_Split/.test(n)?"EVS split":/EVS_KP_FitGain/.test(n)?"k-p fit gain":/Figure_V\\d/.test(n)?"Validation":/Figure_A1/.test(n)?"APA":/Figure_T1/.test(n)?"3′aTWAS enrichment":/Figure_C1/.test(n)?"Time course":/Volcano/.test(n)?"Volcano":/PCA_EVS/.test(n)?"PCA":/PC1_Evidence/.test(n)?"PC1 evidence":/TWAS/.test(n)?"3′aTWAS":/HBFSS/.test(n)?"HBFSS threshold":/Discovery/.test(n)?"Discovery counts":"Other";',
+'const secOf=n=>/EVS_KP_Split/.test(n)?"EVS split":/EVS_KP_FitGain/.test(n)?"k-p fit gain":/Figure_V\\d/.test(n)?"Validation":/Figure_A1/.test(n)?"APA":/Figure_T1/.test(n)?"3′aTWAS enrichment":/Figure_C1/.test(n)?"Time course":/Volcano/.test(n)?"Volcano":/PCA_EVS/.test(n)?"PCA":/TWAS/.test(n)?"3′aTWAS":/HBFSS/.test(n)?"HBFSS threshold":/Discovery/.test(n)?"Discovery counts":"Other";',
 'const cmpOf=n=>{let m=n.match(/RT(\\d+)_ZT(\\d+)/)||n.match(/R(\\d+)_vs_ZT(\\d+)/);return m?"RT"+m[1]+"_ZT"+m[2]:""};',
 'const figs=FIGS.map(x=>{const n=x.f.split("/").pop().replace(/\\.png$/i,"");return{f:x.f,d:x.d,n:n,sec:secOf(n),cmp:cmpOf(n)}});',
 'const secs=[...ORDER.filter(s=>figs.some(x=>x.sec===s)),...[...new Set(figs.map(x=>x.sec))].filter(s=>!ORDER.includes(s))];',
@@ -1251,7 +1197,7 @@ write_figure_gallery <- function(relative_files) {
   js_str <- function(x) paste0('"', gsub('"', '\\\\"', gsub("\\\\", "\\\\\\\\", x)), '"')
   figs <- vapply(relative_files, function(f) paste0('{"f":', js_str(f), ',"d":"data:image/png;base64,',
                                                     gallery_b64(file.path(output_dir, f)), '"}'), character(1))
-  meta <- paste0('{"title":', js_str(sprintf("Build %s; k method %s", PIPELINE_BUILD, EVS_K_METHOD)), '}')
+  meta <- paste0('{"title":', js_str(sprintf("Build %s", PIPELINE_BUILD)), '}')
   html <- GALLERY_TEMPLATE
   html[html == "const META=__META__;"] <- paste0("const META=", meta, ";")
   html[html == "const FIGS=__FIGS__;"] <- paste0("const FIGS=[", paste(figs, collapse = ","), "];")
@@ -1287,8 +1233,7 @@ create_all_figures_zip <- function() {
   # The global TWAS method-count figure is intentionally excluded because the
   # per-comparison five-view TWAS panels already contain the same count summary.
   figure_files <- figure_files[
-    !grepl("Figure_TWAS_Method_Counts\\.png$", figure_files) &
-      !grepl("_EVS_PC1_Evidence\\.png$", figure_files)   # same numbers as the PCA captions and Table_EVS_PCA_Evidence
+    !grepl("Figure_TWAS_Method_Counts\\.png$", figure_files)
   ]
 
   if (!length(figure_files)) {
@@ -1320,8 +1265,8 @@ create_all_figures_zip <- function() {
 # SEQUENCE_ALL_TABLES.zip and SEQUENCE_ALL_FIGURES.zip.
 # -----------------------------------------------------------------------------
 read_full_result_gz <- function(path) {
-  con <- gzfile(path); on.exit(close(con))
-  utils::read.csv(con, stringsAsFactors = FALSE, check.names = FALSE, colClasses = c(feature_id = "character"))
+  # read.csv opens and closes the .gz file itself.
+  utils::read.csv(path, stringsAsFactors = FALSE, check.names = FALSE, colClasses = c(feature_id = "character"))
 }
 
 dataset_result_files <- function(full_dir, cmp, which) {
@@ -1363,14 +1308,15 @@ plot_dataset_volcano <- function(d, title) {
   if (!nrow(d)) return(NULL)
   has_hb <- any(!is.na(d$hbfss_flag))
   d$y <- pmin(-log10(pmax(d$padj, 1e-300)), 30)
-  d$Call <- ifelse(d$standard_flag, "Standard", ifelse(d$hbfss_flag %in% TRUE, "HBFSS only", "Not called"))
-  lv <- if (has_hb) c("Not called", "HBFSS only", "Standard") else c("Not called", "Standard")
+  d$Call <- ifelse(d$standard_flag, "Std", ifelse(d$hbfss_flag %in% TRUE, "HBFSS only", "Not called"))
+  lv <- if (has_hb) c("Not called", "HBFSS only", "Std") else c("Not called", "Std")
   d$Call <- factor(d$Call, levels = lv)
   d$View <- factor(d$View, levels = intersect(c("Original", "Leading Edge", "Remainder"), unique(d$View)))
   d <- d[order(d$Call), , drop = FALSE]
-  lab <- d[d$Call == "Standard" & !is.na(d$gene_symbol) & nzchar(d$gene_symbol), , drop = FALSE]
+  lab <- d[d$Call == "Std" & !is.na(d$gene_symbol) & nzchar(d$gene_symbol) &
+             !grepl("^(LOC[0-9]|RGD[0-9]|NEWGENE)", d$gene_symbol), , drop = FALSE]
   if (nrow(lab)) lab <- do.call(rbind, lapply(split(lab, lab$View, drop = TRUE), function(z) utils::head(z[order(z$padj), , drop = FALSE], 8)))
-  cols <- c("Not called" = "grey75", "HBFSS only" = "#E69F00", "Standard" = "#0072B2")[lv]
+  cols <- c("Not called" = "grey75", "HBFSS only" = "#E69F00", "Std" = "#0072B2")[lv]
   p <- ggplot2::ggplot(d, ggplot2::aes(x = lfc_apeglm, y = y, colour = Call)) +
     ggplot2::geom_point(size = 0.7, alpha = 0.6) +
     ggplot2::geom_vline(xintercept = c(-lfc_boundary, lfc_boundary), linetype = "dashed", colour = "grey50") +
@@ -1478,7 +1424,7 @@ create_all_tables_zip <- function() {
   add_if_exists(file.path(summary_table_dir, "Table_EVS_Trend_K.csv"))
   add_if_exists(file.path(summary_table_dir, "Table_Shrinkage_Prior.csv"))
   for (f in list.files(summary_table_dir, pattern = "^Table_EVS_(Trend_K_Scan|Calls_K_Scan|Calls_K_Bracket|Regimes|KP_FitGain)_.*\\.csv$", full.names = TRUE)) add_if_exists(f)
-  for (f in list.files(summary_table_dir, pattern = "^Table_(Validation|V2|V3|APA|TWAS_Enrichment|TimeCourse|Comparator|Split_Bootstrap|External|Design|Dispersion|Published|Yeast|Independent_Filtering|Trend_Centre|HBFSS_Groups|Cauchy_Prior|Shrinkage_Stability)_?.*\\.csv$", full.names = TRUE)) add_if_exists(f)
+  for (f in list.files(summary_table_dir, pattern = "^Table_(Validation|V2|V3|APA|Comparator|Split_Bootstrap|External|Design|Dispersion|Published|Yeast|Independent_Filtering|Trend_Centre|HBFSS_Groups|Cauchy_Prior|Shrinkage_Stability)_?.*\\.csv$", full.names = TRUE)) add_if_exists(f)
   for (f in list.files(file.path(output_dir, "Run_Info"), full.names = TRUE)) add_if_exists(f)
   # Per-PAS results of the Original, EVS views and published reproduction only
   # (the comparators' per-PAS tables stay in the output folder).
@@ -1924,7 +1870,7 @@ fit_view_trend <- function(dds, dataset_name, record = TRUE) {
     dds <- DESeq2::estimateDispersionsFit(dds, fitType = "parametric"); form <- "parametric (power fit failed)"
   } else {
     tau2 <- NA_real_; centre_factor <- 1
-    if (identical(TREND_CENTRE, "median")) {
+    {
       m_s <- ncol(dds); p_s <- ncol(stats::model.matrix(DESeq2::design(dds), as.data.frame(SummarizedExperiment::colData(dds))))
       r <- log(ge[use]) - log(trend_at(co, bm[use]))
       # tau2 = biological spread of the log dispersions about the trend: the
@@ -1953,12 +1899,12 @@ fit_view_trend <- function(dds, dataset_name, record = TRUE) {
     # estimateDispersionsMAP() recomputes (and floors) the prior variance unless
     # it is passed in, so the value is stored here and passed by map_dispersions().
     S4Vectors::metadata(dds)$evs_prior_var <-
-      if (identical(TREND_CENTRE, "median") && is.finite(tau2) && tau2 > 0) tau2 else NULL
+      if (is.finite(tau2) && tau2 > 0) tau2 else NULL
     form <- if (isTRUE(attr(co, "converged"))) "power" else "power (outlier set not stable after 30 rounds)"
     S4Vectors::metadata(dds)$evs_trend_form <- form
     if (!isTRUE(attr(co, "converged"))) message("[", dataset_name, "] WARNING: power-trend outlier set did not stabilise; flagged in Table_Dispersion_Trends")
-    message(sprintf("[%s] power trend: a0 = %.4f, a1 = %.3f, b = %.3f (centre %s, factor %.3f)", dataset_name, co[1], co[2], co[3],
-                    TREND_CENTRE, centre_factor))
+    message(sprintf("[%s] power trend: a0 = %.4f, a1 = %.3f, b = %.3f (centre median, factor %.3f)", dataset_name, co[1], co[2], co[3],
+                    centre_factor))
   }
   if (record) {
     gain <- NA_real_; n_cmp <- NA_integer_
@@ -1971,7 +1917,7 @@ fit_view_trend <- function(dds, dataset_name, record = TRUE) {
     dispersion_trend_rows[[dataset_name]] <<- data.frame(Dataset = dataset_name, Trend_used = form, PAS_used = sum(use),
       a0 = if (is.null(co)) NA_real_ else co[1], a1 = if (is.null(co)) NA_real_ else co[2], b = if (is.null(co)) NA_real_ else co[3],
       a0_b1 = if (is.null(c1)) NA_real_ else c1[1], a1_b1 = if (is.null(c1)) NA_real_ else c1[2],
-      Deviance_gain_free_b = gain, PAS_compared = n_cmp, Centre = TREND_CENTRE,
+      Deviance_gain_free_b = gain, PAS_compared = n_cmp, Centre = "median",
       Prior_var_tau2 = if (is.null(co)) NA_real_ else tau2, Centre_factor = if (is.null(co)) NA_real_ else centre_factor)
     save_csv(dplyr::bind_rows(dispersion_trend_rows), file.path(summary_table_dir, "Table_Dispersion_Trends.csv"))
   }
@@ -2121,8 +2067,8 @@ evs_kp_k <- function(count_matrix, coldata, track_key, record, label, cmp_label,
                                      file.path(summary_table_dir, paste0("Table_EVS_Calls_K_Scan_", label, ".csv")), row.names = FALSE)
     k_tab <- file.path(summary_table_dir, "Table_EVS_Trend_K.csv")
     utils::write.csv(rbind(if (file.exists(k_tab)) utils::read.csv(k_tab) else NULL,
-                           data.frame(Comparison = cmp_label, Track = track_lab, Ranking = RANK_ON,
-                                      Method = EVS_K_METHOD, k_star = best_k, p = p_best,
+                           data.frame(Comparison = cmp_label, Track = track_lab, Ranking = "sqrt",
+                                      k_star = best_k, p = p_best,
                                       Fit_gain_k = k_fit, Fit_gain_max = g_max,
                                       Fit_gain_at_k = fits$Fit_gain[fits$k == best_k & fits$p == p_best][1],
                                       Band_k_low = band[1], Band_k_high = band[2], Calls_at_k = best,
@@ -2158,7 +2104,10 @@ evs_kp_split_figure <- function(z_t, z_u, k, p, n, label, trt_lab, ctl_lab, l_t 
   cnt <- table(factor(cls, levels = lev))
   labs <- paste0(lev, "  ", format(as.integer(cnt), big.mark = ","))
   COL <- stats::setNames(c("#D0D0D0", "#9FB3C8", "#D9822B", "#2E6BBF", "#3B1F6E"), lev)
-  d <- data.frame(x = z_u, y = z_t, cls = factor(cls, levels = lev)); d <- d[order(d$cls), ]
+  d <- data.frame(x = z_u, y = z_t, cls = factor(cls, levels = lev),
+                  std = if (is.null(ids) || is.null(sig_ids)) FALSE else ids %in% sig_ids)
+  n_std <- sum(d$std); n_std_le <- sum(d$std & le)
+  d <- d[order(d$cls), ]
   curve <- if (p == Inf) data.frame(x = c(0, t, t), y = c(t, t, 0)) else if (p == -Inf) {
     rbind(data.frame(x = c(t, t), y = c(zmax, t)), data.frame(x = c(t, zmax), y = c(t, t)))
   } else if (p == 0) { xx <- seq(t^2 / zmax, zmax, length.out = 800); data.frame(x = xx, y = t^2 / xx)
@@ -2175,10 +2124,13 @@ evs_kp_split_figure <- function(z_t, z_u, k, p, n, label, trt_lab, ctl_lab, l_t 
     }
   }
   ttl <- sprintf("%s: EVS split at corner k = %s, curvature p = %s", comparison_label(label), format(k, big.mark = ","), format(p))
-  sub_t <- sprintf("Leading Edge %s · Remainder %s of %s PASs\nJoint: within k in both conditions (always Leading Edge) or below k in both (always Remainder).\nDisjoint PASs join the Leading Edge outside the curve.",
-                   format(sum(le), big.mark = ","), format(sum(!le), big.mark = ","), format(n, big.mark = ","))
+  sub_t <- sprintf("Leading Edge %s · Remainder %s of %s PASs\nJoint: within k in both conditions (always Leading Edge) or below k in both (always Remainder).\nDisjoint PASs join the Leading Edge outside the curve.%s",
+                   format(sum(le), big.mark = ","), format(sum(!le), big.mark = ","), format(n, big.mark = ","),
+                   if (is.null(sig_ids)) "" else sprintf(" Black: EVS Standard calls (%s Leading Edge, %s Remainder).",
+                                                         format(n_std_le, big.mark = ","), format(n_std - n_std_le, big.mark = ",")))
   g <- ggplot2::ggplot(d, ggplot2::aes(x, y)) +
     ggplot2::geom_point(ggplot2::aes(colour = cls), size = 0.45, alpha = 0.85, stroke = 0) +
+    ggplot2::geom_point(data = d[d$std, , drop = FALSE], colour = "black", size = 0.9, stroke = 0) +
     ggplot2::annotate("segment", x = t, xend = t, y = t, yend = zmax, linetype = "dashed", linewidth = 0.35) +
     ggplot2::annotate("segment", x = t, xend = zmax, y = t, yend = t, linetype = "dashed", linewidth = 0.35) +
     ggplot2::geom_path(data = curve, ggplot2::aes(x, y), linewidth = 1.1, colour = "#111111") +
@@ -2200,33 +2152,19 @@ evs_kp_split_figure <- function(z_t, z_u, k, p, n, label, trt_lab, ctl_lab, l_t 
     return(invisible(TRUE))
   }
   # Panel A: the same PASs on their |PC1| loadings (the scores the ranks come
-  # from), same colours; the ten Leading Edge PASs with the largest loading in
-  # either condition are labelled by gene symbol where one is annotated.
-  dl <- data.frame(x = l_u, y = l_t, cls = factor(cls, levels = lev), id = if (is.null(ids)) NA_character_ else ids)
-  sym <- OrigID_Symbol$gene_symbol[match(dl$id, OrigID_Symbol$feature_id)]
-  # Labels: the ten Leading Edge Standard calls with the largest loading once the
-  # analysis has run (sig_ids); before that, the ten largest loadings.
-  cand <- if (is.null(sig_ids)) which(le) else which(le & dl$id %in% sig_ids)
-  top <- cand[order(pmax(l_t, l_u)[cand], decreasing = TRUE)]
-  top <- utils::head(top[!is.na(sym[top]) & valid_gene_symbol(sym[top]) & !grepl("^NEWGENE", sym[top])], 10)   # annotated genes only
-  lab_note <- if (is.null(sig_ids)) {
-    "labelled: the ten Leading Edge PASs with the largest loading"
-  } else if (!length(top)) {
-    "no Leading Edge Standard calls to label"
-  } else sprintf("labelled: the %s Leading Edge Standard call%s with the largest loading",
-                 if (length(top) == 10L) "ten" else as.character(length(top)), if (length(top) == 1L) "" else "s")
-  dl$lab <- NA_character_; dl$lab[top] <- sym[top]
+  # from), same colours; EVS Standard calls in black.
+  dl <- data.frame(x = l_u, y = l_t, cls = factor(cls, levels = lev),
+                   std = if (is.null(ids) || is.null(sig_ids)) FALSE else ids %in% sig_ids)
   dl <- dl[order(dl$cls), ]
-  # Square-root axes spread the dense centre. The axes end at the 99.9th
-  # percentile of the loadings so a few extreme PASs do not compress the plot;
-  # the number beyond is stated in the subtitle.
+  lab_note <- if (is.null(sig_ids)) "coloured as in B" else "coloured as in B; black: EVS Standard calls"
+  # Square-root axes; they end at the 99.9th percentile of the loadings so a
+  # few extreme PASs do not compress the plot (the number beyond is stated).
   lim_l <- stats::quantile(c(l_t, l_u), 0.999, na.rm = TRUE) * 1.08
   n_out <- sum(l_t > lim_l | l_u > lim_l, na.rm = TRUE)
-  if (n_out > 0) lab_note <- paste0(lab_note, sprintf("; %d PAS%s beyond the axes not shown", n_out, if (n_out == 1L) "" else "s"))
+  if (n_out > 0) lab_note <- paste0(lab_note, sprintf("; %d beyond the axes", n_out))
   gA <- ggplot2::ggplot(dl, ggplot2::aes(x, y)) +
     ggplot2::geom_point(ggplot2::aes(colour = cls), size = 0.45, alpha = 0.85, stroke = 0) +
-    ggrepel::geom_text_repel(data = dl[!is.na(dl$lab), ], ggplot2::aes(label = lab), size = 3, fontface = "italic",
-                             min.segment.length = 0, box.padding = 0.4, max.overlaps = Inf, seed = 1) +
+    ggplot2::geom_point(data = dl[dl$std, , drop = FALSE], colour = "black", size = 0.9, stroke = 0) +
     ggplot2::scale_colour_manual(values = COL, breaks = rev(lev), labels = rev(labs), name = NULL, drop = FALSE) +
     ggplot2::scale_x_continuous(trans = "sqrt", expand = c(0, 0)) +
     ggplot2::scale_y_continuous(trans = "sqrt", expand = c(0, 0)) +
@@ -2273,7 +2211,8 @@ evs_kp_figure <- function(fits, label, k_fit, p_best, k_final, scan, band, g_max
                   x = "Curvature p (joint only <-> square)", y = "Corner k") +
     ggplot2::theme_minimal(base_size = 11) +
     ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 35, hjust = 1), panel.grid = ggplot2::element_blank(),
-                   plot.title = ggplot2::element_text(face = "bold"))
+                   plot.title = ggplot2::element_text(face = "bold"),
+                   plot.margin = ggplot2::margin(5.5, 5.5, 5.5, 30))   # room for the angled "-Inf (joint only)" label
   pk <- fits[fits$p == p_best & is.finite(fits$Fit_gain), , drop = FALSE]
   pk <- pk[!duplicated(pk$k), , drop = FALSE]; pk <- pk[order(pk$k), , drop = FALSE]
   pB <- ggplot2::ggplot(pk, ggplot2::aes(k, Fit_gain)) +
@@ -2295,10 +2234,9 @@ evs_kp_figure <- function(fits, label, k_fit, p_best, k_final, scan, band, g_max
       ggplot2::geom_line(colour = "grey55") + ggplot2::geom_point(size = 1.8, colour = "#3B1F6E") +
       ggplot2::annotate("point", x = k_final, y = sc$Calls[sc$k == k_final][1], colour = "#16A085", size = 3.4) +
       ggplot2::scale_x_continuous(labels = scales::comma, limits = band) +
-      ggplot2::scale_y_continuous(labels = scales::comma,
-                                  breaks = function(l) { b <- unique(round(pretty(l))); b[b >= l[1] & b <= l[2]] }) +
+      ggplot2::scale_y_continuous(labels = scales::comma, breaks = function(l) unique(round(pretty(l)))) +
       ggplot2::labs(title = "C  Step 2: BH calls (q < 0.10, both parts) inside the band",
-                    subtitle = sprintf("Green: chosen k = %s, %s BH call%s (the most in the band).",
+                    subtitle = sprintf("Green: chosen k = %s, %s call%s (the most in the band).",
                                        format(k_final, big.mark = ","), format(sc$Calls[sc$k == k_final][1], big.mark = ","),
                                        if (identical(as.numeric(sc$Calls[sc$k == k_final][1]), 1)) "" else "s"),
                     x = "Corner k", y = "BH calls") +
@@ -2329,7 +2267,7 @@ evs_cutoff_k <- function(count_matrix, coldata, track_key = "vst_evs", record = 
 build_eigenvector_split <- function(count_matrix, coldata, track_key, record = TRUE) {
   track_key <- match.arg(track_key, EVS_TRACKS_ALL)
   evs_k <- evs_cutoff_k(count_matrix, coldata, track_key, record = record)   # k from this comparison's own ranking
-  shape <- attr(evs_k, "shape"); if (is.null(shape)) shape <- EVS_SHAPE
+  shape <- attr(evs_k, "shape"); if (is.null(shape)) shape <- "power"
   evs_p <- attr(evs_k, "p"); if (is.null(evs_p)) evs_p <- NA_real_
   evs_k <- as.integer(evs_k)
 
@@ -2834,7 +2772,7 @@ run_core_analysis <- function(count_mat, coldata, dataset_name, annot_df, write_
       is.finite(res_df$lfc_apeglm)
     res_df$lfc_apeglm[unst] <- res_df$post_mean_lfc[unst]
     res_df$apeglm_mode_unstable <- unst
-    if (identical(SHRINK_METHOD, "apeglm")) res_df$lfc_shrunk <- res_df$lfc_apeglm
+    res_df$lfc_shrunk <- res_df$lfc_apeglm
     message(sprintf("[%s] apeglm: %d PASs with two posterior peaks reported at the lower one; set to the highest peak", dataset_name, sum(fix)))
     message(sprintf("[%s] apeglm: %d PASs with an unstable mode (shift > 0.5 log2 at +/- %.3f SD of log dispersion); set to the posterior mean",
                     dataset_name, sum(unst), attr(pdiag, "sd_log_disp")))
@@ -2940,7 +2878,7 @@ run_core_analysis <- function(count_mat, coldata, dataset_name, annot_df, write_
   # The same calls with the mode kept at unstable-mode PASs (two-peak corrections
   # applied), for reporting the effect of the posterior-mean rule; p-values,
   # BH and the HBFSS threshold are unchanged.
-  lm0 <- if ("lfc_apeglm_mode" %in% names(res_df) && identical(SHRINK_METHOD, "apeglm")) res_df$lfc_apeglm_mode else res_df$lfc_shrunk
+  lm0 <- if ("lfc_apeglm_mode" %in% names(res_df)) res_df$lfc_apeglm_mode else res_df$lfc_shrunk
   res_df$standard_flag_mode_only <- is.finite(lm0) & abs(lm0) >= lfc_boundary & !is.na(res_df$padj) & res_df$padj < BH_FDR_STANDARD
   res_df$hbfss_flag_mode_only <- is.finite(lm0) & is.finite(hbfss_threshold_dataset) & is.finite(res_df$empirical_p) &
     (abs(lm0) * (-log10(pmax(res_df$empirical_p, 1e-300))) > hbfss_threshold_dataset) %in% TRUE
@@ -3206,8 +3144,12 @@ build_final_volcano_df <- function(df, y_col = "neglog10_empirical_p") {
 select_final_volcano_labels <- function(df, y_col, n_labels = n_top_labels_volcano) {
   if (!nrow(df)) return(df[0, , drop = FALSE])
 
+  # Named genes only: unannotated placeholders (LOC..., RGD..., NEWGENE...)
+  # carry no information for the reader.
+  sym0 <- if ("gene_symbol" %in% names(df)) as.character(df$gene_symbol) else rep(NA_character_, nrow(df))
+  placeholder <- grepl("^(LOC[0-9]|RGD[0-9]|NEWGENE)", sym0)
   lab_df <- df[
-    df$has_valid_gene_symbol &
+    df$has_valid_gene_symbol & !placeholder &
       !is.na(df$final_significant_flag) &
       df$final_significant_flag,
     ,
@@ -3444,8 +3386,7 @@ plot_final_volcano <- function(df, dataset_name, short_title = NULL, label_genes
       aes(x = lfc_shrunk, y = neglog10_empirical_p, label = plot_label),
       inherit.aes = FALSE,
       show.legend = FALSE,
-      size = 2.7,
-      fontface = "italic",
+      size = 2.6,
       color = "black",
       seed = 1,
       # A finite max.overlaps lets ggrepel silently drop the labels it
@@ -3484,7 +3425,7 @@ run_one_evs_track <- function(comparison_name, track_key, count_matrix, coldata,
 
   message(
     "EVS track ", unname(track_short[track_key]),
-    ": k = ", evs$fit_trt$top_n_used, " (", EVS_K_METHOD, ", ", evs$shape, if (is.finite(evs$p)) paste0(", p = ", evs$p) else "", "); Leading Edge ", length(evs$leading_edge_ids),
+    ": k = ", evs$fit_trt$top_n_used, " (", evs$shape, if (is.finite(evs$p)) paste0(", p = ", evs$p) else "", "); Leading Edge ", length(evs$leading_edge_ids),
     " PASs, Remainder ", length(evs$remainder_ids), "; Lead/Rem DESeq2 analyses use the raw-count subsets."
   )
 
@@ -3602,11 +3543,9 @@ analysis_view_paths <- function(comparison_name, track_key, dataset_key) {
     comparison_name,
     analysis_view_folder_name(track_key, dataset_key)
   )
-  fig <- file.path(base, "figures")
   tab <- file.path(base, "tables")
-  dir.create(fig, recursive = TRUE, showWarnings = FALSE)
   dir.create(tab, recursive = TRUE, showWarnings = FALSE)
-  list(base = base, figures = fig, tables = tab)
+  list(base = base, tables = tab)
 }
 
 export_comparison_manuscript_tables <- function(comparison_name) {
@@ -3706,19 +3645,6 @@ export_comparison_manuscript_tables <- function(comparison_name) {
     save_csv(sig_out, file.path(paths$tables, "Table_Significant_Sites.csv"))
     if (nrow(sig_out)) comparison_sig_rows[[length(comparison_sig_rows) + 1L]] <- sig_out
 
-    # Individual view figures are optional. Journal-ready review uses the
-    # comparison-level panels generated after all five analysis views are fit.
-    if (isTRUE(EXPORT_INDIVIDUAL_VIEW_FIGURES)) {
-      dataset_name <- paste(comparison_name, unname(track_short[track_key]), dataset_key, sep = "_")
-      volcano <- plot_final_volcano(
-        df,
-        dataset_name = dataset_name,
-        short_title = paste0(comparison_name, " | ", analysis_label),
-        label_genes = TRUE
-      )
-      save_grob(volcano, file.path(paths$figures, "Volcano.png"), width = 8.2, height = 6.4)
-      save_grob(volcano, file.path(paths$figures, "Volcano.pdf"), width = 8.2, height = 6.4)
-    }
   }
 
   comparison_counts <- if (length(comparison_counts)) dplyr::bind_rows(comparison_counts) else data.frame()
@@ -3781,27 +3707,14 @@ write_methods_note <- function() {
   k_tab <- file.path(summary_table_dir, "Table_EVS_Trend_K.csv")
   k_lines <- if (file.exists(k_tab)) {
     kt <- utils::read.csv(k_tab)
-    if ("Fit_gain_k" %in% names(kt))
-      sprintf("- %s: corner k = %s, p = %s (best fit k %s; fit band %s-%s; %s BH calls), Leading Edge %s, Remainder %s of %s PASs",
-              kt$Comparison, format(kt$k_star, big.mark = ","), kt$p, format(kt$Fit_gain_k, big.mark = ","),
-              format(kt$Band_k_low, big.mark = ","), format(kt$Band_k_high, big.mark = ","), kt$Calls_at_k,
-              format(kt$Leading_Edge, big.mark = ","), format(kt$Remainder, big.mark = ","), format(kt$PAS, big.mark = ","))
-    else if ("Calls_at_k" %in% names(kt))
-      sprintf("- %s: k = %s, %s (%s BH calls; best circle k %s with %s, best square k %s with %s), Leading Edge %s of %s PASs",
-              kt$Comparison, format(kt$k_star, big.mark = ","), kt$Shape, kt$Calls_at_k,
-              format(kt$Best_circle_k, big.mark = ","), kt$Best_circle_calls, format(kt$Best_square_k, big.mark = ","),
-              kt$Best_square_calls, format(kt$Leading_Edge, big.mark = ","), format(kt$PAS, big.mark = ","))
-    else
-    sprintf("- %s: k* = %s (fit-gain peak %s), Leading Edge %s of %s PASs", kt$Comparison,
-            format(kt$k_star, big.mark = ","), format(kt$k_peak, big.mark = ","),
-            format(kt$Leading_Edge, big.mark = ","), format(kt$PAS, big.mark = ","))
-  } else sprintf("- k = %s per condition (fixed reference)", format(top_n_target, big.mark = ","))
+    sprintf("- %s: corner k = %s, p = %s (best fit k %s; fit band %s-%s; %s BH calls), Leading Edge %s, Remainder %s of %s PASs",
+            kt$Comparison, format(kt$k_star, big.mark = ","), kt$p, format(kt$Fit_gain_k, big.mark = ","),
+            format(kt$Band_k_low, big.mark = ","), format(kt$Band_k_high, big.mark = ","), kt$Calls_at_k,
+            format(kt$Leading_Edge, big.mark = ","), format(kt$Remainder, big.mark = ","), format(kt$PAS, big.mark = ","))
+  } else character(0)
   run_lines <- c("", "# Settings of this run", "",
                  paste0("- Build: ", PIPELINE_BUILD),
-                 paste0("- k method: ", EVS_K_METHOD, "; Leading Edge shape: ",
-                        if (identical(EVS_SHAPE, "both")) "circle or square, chosen per comparison" else if (identical(EVS_SHAPE, "power")) "power mean, curvature p chosen per comparison" else EVS_SHAPE,
-                        "; primary shrinkage: ", SHRINK_METHOD, "; PC1 ranking on: ", RANK_ON,
-                        "; Leading Edge / Remainder priors: own"),
+                 "- Leading Edge: power mean of the two conditions' rank scores, corner k and curvature p chosen per comparison; PC1 ranking on the square root of normalized counts; shrinkage apeglm, each view its own prior",
                  sprintf("- Standard BH < %.2f, Strong BH < %.2f, Weak BH < %.2f; |shrunken LFC| boundary %.1f; HC alpha0 %.2f",
                          BH_FDR_STANDARD, BH_FDR_STRONG, BH_FDR_WEAK, lfc_boundary, HC_ALPHA0),
                  k_lines)
@@ -3922,7 +3835,7 @@ save_paper_volcano_panels <- function() {
 
     panel <- assemble_one_legend_panel(
       plots,
-      panel_title = paste0(comparison_label(comparison_name), " | significance across ", length(plots), " analysis views"),
+      panel_title = paste0(comparison_name, " | significance across ", length(plots), " analysis views"),
       ncol = panel_ncol(length(plots))
     )
 
@@ -4214,71 +4127,7 @@ build_evs_pca_evidence_table <- function(comparison_name) {
   if (!length(rows)) data.frame() else dplyr::bind_rows(rows)
 }
 
-plot_evs_pca_evidence <- function(comparison_name) {
-  tbl <- build_evs_pca_evidence_table(comparison_name)
-  if (!nrow(tbl)) return(NULL)
-
-  tbl$Dataset <- factor(tbl$Dataset, levels = c("Orig", "Lead", "Rem"))
-
-  # Three directly interpretable quantities are shown together: PC1 explained
-  # variance, PC1 eigenvalue retained relative to Orig, and the fraction of the
-  # Original PC1 squared-loading energy contained in each feature subset.
-  long <- tbl %>%
-    dplyr::select(
-      Comparison, Track, Dataset,
-      PC1_explained_pct,
-      PC1_eigenvalue_retained_pct,
-      Original_PC1_loading_energy_pct
-    ) %>%
-    tidyr::pivot_longer(
-      cols = c(
-        PC1_explained_pct,
-        PC1_eigenvalue_retained_pct,
-        Original_PC1_loading_energy_pct
-      ),
-      names_to = "Metric",
-      values_to = "Percent"
-    ) %>%
-    dplyr::mutate(
-      Track = factor(Track, levels = unname(track_short[EVS_TRACKS])),
-      Metric = factor(
-        Metric,
-        levels = c(
-          "PC1_explained_pct",
-          "PC1_eigenvalue_retained_pct",
-          "Original_PC1_loading_energy_pct"
-        ),
-        labels = c("PC1 explained", "λ1 vs Orig", "Orig PC1 energy")
-      )
-    )
-
-  ggplot(long, aes(Dataset, Percent, group = Metric, shape = Metric)) +
-    geom_hline(yintercept = 100, linewidth = 0.3, linetype = "dashed", colour = "grey70") +
-    geom_line(aes(linetype = Metric), linewidth = 0.55) +
-    geom_point(size = 2.6) +
-    ggrepel::geom_text_repel(
-      aes(label = paste0(round(Percent, 1), "%")),
-      size = 3.2,
-      min.segment.length = 0.2,
-      box.padding = 0.5,
-      point.padding = 0.3,
-      direction = "y",
-      seed = 1
-    ) +
-    scale_y_continuous(expand = expansion(mult = c(0.05, 0.20))) +
-    labs(
-      title = paste0(comparison_label(comparison_name), " | quantitative EVS/PC1 evidence"),
-      x = NULL,
-      y = "Percent",
-      shape = NULL,
-      linetype = NULL
-    ) +
-    manuscript_theme() +
-    theme(legend.position = "bottom")
-}
-
 save_paper_pca_panels <- function() {
-  if (!isTRUE(EXPORT_SUPPORT_FIGURES)) return(invisible(FALSE))
 
   all_evidence <- list()
 
@@ -4318,7 +4167,7 @@ save_paper_pca_panels <- function() {
     if (length(plots)) {
       panel <- assemble_one_legend_panel(
         plots,
-        panel_title = paste0(comparison_label(comparison_name), " | PCA structure before and after EVS"),
+        panel_title = paste0(comparison_name, " | PCA structure before and after EVS"),
         ncol = 3,
         legend_source = "first_plot"
       )
@@ -4337,12 +4186,6 @@ save_paper_pca_panels <- function() {
       )
     }
 
-    pevidence <- plot_evs_pca_evidence(comparison_name)
-    if (!is.null(pevidence)) {
-      base <- file.path(panel_dir, paste0("Figure_", comparison_name, "_EVS_PC1_Evidence"))
-      save_grob(pevidence, paste0(base, ".png"), width = 11.0, height = 5.2)
-      save_grob(pevidence, paste0(base, ".pdf"), width = 11.0, height = 5.2)
-    }
   }
 
   evidence_all <- if (length(all_evidence)) dplyr::bind_rows(all_evidence) else data.frame()
@@ -4376,34 +4219,45 @@ build_discovery_long_table <- function(summary_df) {
 
 
 save_discovery_count_panel <- function(summary_df) {
-  if (!isTRUE(EXPORT_SUPPORT_FIGURES)) return(invisible(FALSE))
   long_df <- build_discovery_long_table(summary_df)
   if (!nrow(long_df)) return(invisible(FALSE))
 
   long_df$Method <- factor(long_df$Method, levels = significance_method_levels)
   view_order <- analysis_view_levels
-  lv <- c(intersect(view_order, unique(long_df$Analysis)), setdiff(unique(long_df$Analysis), view_order))
-  disp <- ifelse(lv %in% names(view_short), unname(view_short[lv]), lv)
-  long_df$Analysis <- factor(long_df$Analysis, levels = lv, labels = disp)
-  long_df$Comparison <- factor(comparison_label(long_df$Comparison),
-                               levels = unique(comparison_label(as.character(comparison_table$comparison_name))))
+  long_df$Analysis <- factor(long_df$Analysis, levels = c(intersect(view_order, unique(long_df$Analysis)),
+                                                          setdiff(unique(long_df$Analysis), view_order)))
 
-  # Grouped bars: one group per comparison, one bar per call type, the count
-  # printed above each bar; each view has its own y scale.
-  p <- ggplot(long_df, aes(Comparison, Count, fill = Method)) +
-    geom_col(position = position_dodge(width = 0.82), width = 0.78) +
+  p <- ggplot(
+    long_df,
+    aes(Comparison, Count, color = Method, shape = Method)
+  ) +
+    geom_point(
+      position = position_dodge(width = 0.8),
+      size = 3.2,
+      alpha = 0.98,
+      stroke = 0.90
+    ) +
     geom_text(
-      aes(label = format(Count, big.mark = ",", trim = TRUE)),
-      position = position_dodge(width = 0.82),
-      vjust = -0.4,
-      size = 2.8,
+      aes(label = scales::comma(Count)),
+      position = position_dodge(width = 0.8),
+      vjust = -1.1,
+      size = 2.6,
       color = "black",
       show.legend = FALSE
     ) +
     facet_wrap(~ Analysis, scales = "free_y", ncol = panel_ncol(length(unique(long_df$Analysis)))) +
-    scale_y_continuous(labels = scales::comma, expand = expansion(mult = c(0, 0.12))) +
-    scale_fill_manual(
+    # square-root axis so that small counts next to large ones stay apart
+    scale_y_sqrt(labels = scales::comma, expand = expansion(mult = c(0.02, 0.12))) +
+    scale_color_manual(
       values = significance_method_colors,
+      breaks = significance_method_levels,
+      labels = unname(significance_method_labels[significance_method_levels]),
+      drop = FALSE,
+      name = "Method",
+      guide = guide_legend(override.aes = list(size = 3.0, stroke = 0.95))
+    ) +
+    scale_shape_manual(
+      values = significance_method_shapes,
       breaks = significance_method_levels,
       labels = unname(significance_method_labels[significance_method_levels]),
       drop = FALSE,
@@ -4412,27 +4266,23 @@ save_discovery_count_panel <- function(summary_df) {
     labs(
       title = "Significant PAS counts by method",
       x = NULL,
-      y = "Significant PASs",
+      y = "Significant PASs (square-root axis)",
       caption = "Ovlp is reported separately; method totals are not mutually exclusive."
     ) +
     manuscript_theme() +
     theme(
       legend.position = "bottom",
-      axis.text.x = element_text(angle = 30, hjust = 1),
+      axis.text.x = element_text(angle = 35, hjust = 1),
       strip.text = element_text(face = "bold")
     )
 
-  dn <- length(unique(long_df$Analysis)); dw <- 4.2 * panel_ncol(dn); dh <- 1.5 + 5.0 * panel_nrow(dn)
+  dn <- length(unique(long_df$Analysis)); dw <- 5.2 * panel_ncol(dn); dh <- 1.5 + 5.0 * panel_nrow(dn)
   save_grob(p, file.path(paper_fig_dir, "Figure_Manuscript_Discovery_Counts.png"), width = dw, height = dh)
   save_grob(p, file.path(paper_fig_dir, "Figure_Manuscript_Discovery_Counts.pdf"), width = dw, height = dh)
   invisible(TRUE)
 }
 
 save_paper_support_figures <- function(summary_df) {
-  if (!isTRUE(EXPORT_SUPPORT_FIGURES)) {
-    return(invisible(FALSE))
-  }
-
   support_steps <- list(
     PCA = function() save_paper_pca_panels(),
     Counts = function() save_discovery_count_panel(summary_df)
@@ -4798,27 +4648,29 @@ plot_twas_gene_support <- function(gene_table, figure_dir) {
     )
 
   long$Gene_label <- factor(long$Gene_label, levels = rev(sort(unique(long$Gene_label))))
-  long$Comparison <- factor(comparison_label(long$Comparison),
-                            levels = unique(comparison_label(as.character(comparison_table$comparison_name))))
+  # Fixed slot per method within each view, so a marker sits in the same place
+  # whatever other calls the gene has; legend lists only methods present.
+  present <- significance_method_levels[significance_method_levels %in% as.character(long$Method)]
+  slot <- stats::setNames(seq(-0.24, 0.24, length.out = length(significance_method_levels)), significance_method_levels)
+  long$x <- as.numeric(long$Analysis) + unname(slot[as.character(long$Method)])
 
-  # One row per gene; the panel height of each comparison follows its number
-  # of genes, so no panel is stretched or squeezed.
-  p <- ggplot(long, aes(Analysis, Gene_label, color = Method, shape = Method)) +
-    geom_point(aes(group = Method), position = position_dodge(width = 0.55), size = 2.8, alpha = 0.98, stroke = 0.85) +
-    facet_grid(Comparison ~ ., scales = "free_y", space = "free_y", switch = "y") +
+  p <- ggplot(long, aes(x, Gene_label, color = Method, shape = Method)) +
+    geom_point(size = 2.7, alpha = 0.98, stroke = 0.85) +
+    scale_x_continuous(breaks = seq_along(analysis_levels), labels = analysis_levels,
+                       limits = c(0.55, length(analysis_levels) + 0.45), expand = c(0, 0)) +
+    # one column; each comparison's panel height follows its number of genes
+    facet_grid(Comparison ~ ., scales = "free_y", space = "free_y") +
     scale_color_manual(
       values = significance_method_colors,
-      breaks = significance_method_levels,
-      labels = unname(significance_method_labels[significance_method_levels]),
-      drop = FALSE,
+      breaks = present,
+      labels = unname(significance_method_labels[present]),
       name = "Method",
       guide = guide_legend(override.aes = list(size = 3.2, stroke = 0.95))
     ) +
     scale_shape_manual(
       values = significance_method_shapes,
-      breaks = significance_method_levels,
-      labels = unname(significance_method_labels[significance_method_levels]),
-      drop = FALSE,
+      breaks = present,
+      labels = unname(significance_method_labels[present]),
       name = "Method"
     ) +
     labs(
@@ -4830,46 +4682,16 @@ plot_twas_gene_support <- function(gene_table, figure_dir) {
     theme(
       axis.text.x = element_text(size = 10),
       axis.text.y = element_text(size = 9, face = "italic"),
-      strip.text.y.left = element_text(angle = 0, face = "bold", size = 10),
-      strip.placement = "outside",
+      strip.text.y = element_text(angle = 0, face = "bold", size = 10),
       legend.position = "bottom",
-      panel.spacing.y = grid::unit(0.6, "lines"),
       plot.margin = margin(10, 18, 10, 18)
     )
 
   n_rows <- nrow(unique(long[, c("Comparison", "Gene_label")]))
   height <- min(30, max(6.0, 2.5 + 0.24 * n_rows))
-  save_grob(p, file.path(figure_dir, "Figure_TWAS_Gene_Support.png"), width = 11, height = height)
-  save_grob(p, file.path(figure_dir, "Figure_TWAS_Gene_Support.pdf"), width = 11, height = height)
+  save_grob(p, file.path(figure_dir, "Figure_TWAS_Gene_Support.png"), width = 10, height = height)
+  save_grob(p, file.path(figure_dir, "Figure_TWAS_Gene_Support.pdf"), width = 10, height = height)
   invisible(p)
-}
-
-plot_twas_view_counts <- function(summary_row, title) {
-  if (!nrow(summary_row)) return(NULL)
-  df <- data.frame(
-    Method = factor(c("Standard", "Strong", "Weak", "HBFSS"), levels = significance_method_levels),
-    n = c(summary_row$Std[1], summary_row$Strong[1], summary_row$Weak[1], summary_row$HBFSS[1]),
-    stringsAsFactors = FALSE
-  )
-
-  ggplot(df, aes(Method, n, fill = Method)) +
-    geom_col(width = 0.7) +
-    geom_text(aes(label = n), vjust = -0.4, size = 3.4, show.legend = FALSE) +
-    scale_fill_manual(values = significance_method_colors, breaks = significance_method_levels,
-                      labels = unname(significance_method_labels[significance_method_levels]), name = "Method") +
-    scale_x_discrete(labels = unname(significance_method_labels[significance_method_levels])) +
-    scale_y_continuous(expand = expansion(mult = c(0, 0.15)),
-                       breaks = function(l) unique(round(pretty(l)))) +
-    labs(
-      title = compact_title(title, width = 42),
-      subtitle = paste0("Ovlp=", summary_row$Ovlp[1],
-                        "  TWAS-APA=", summary_row$TWAS_APA[1],
-                        "  WTTS-DE-APA=", summary_row$WTTS_DE_APA[1]),
-      x = NULL,
-      y = "TWAS genes"
-    ) +
-    manuscript_theme() +
-    theme(legend.position = "none", plot.margin = margin(10, 14, 10, 14))
 }
 
 export_twas_by_view <- function(pas_table, gene_table, summary_table) {
@@ -4907,49 +4729,9 @@ export_twas_by_view <- function(pas_table, gene_table, summary_table) {
       save_csv(pas_sub, file.path(paths$tables, "Table_TWAS_PAS.csv"))
       save_csv(gene_sub, file.path(paths$tables, "Table_TWAS_Genes.csv"))
 
-      if (isTRUE(EXPORT_INDIVIDUAL_VIEW_FIGURES)) {
-        p <- plot_twas_view_counts(
-          summary_sub,
-          paste0(comparison_name, " | ", analysis_label, " | 3'aTWAS")
-        )
-        if (!is.null(p)) {
-          save_grob(p, file.path(paths$figures, "TWAS_Overlap.png"), width = 7.2, height = 5.4)
-          save_grob(p, file.path(paths$figures, "TWAS_Overlap.pdf"), width = 7.2, height = 5.4)
-        }
-      }
     }
   }
 
-  invisible(TRUE)
-}
-
-save_twas_comparison_panels <- function(summary_table) {
-  for (comparison_name in as.character(comparison_table$comparison_name)) {
-    sub <- summary_table[summary_table$Comparison == comparison_name, , drop = FALSE]
-    if (!nrow(sub)) next
-
-    views <- analysis_view_levels
-    plots <- lapply(views, function(v) {
-      one <- sub[sub$Analysis == v, , drop = FALSE]
-      if (!nrow(one)) return(NULL)
-      short <- view_short[[v]]
-      plot_twas_view_counts(one, short)
-    })
-    plots <- Filter(Negate(is.null), plots)
-    if (!length(plots)) next
-
-    panel <- assemble_one_legend_panel(
-      lapply(plots, function(p) p + theme(legend.position = "bottom")),
-      panel_title = paste0(comparison_label(comparison_name), " | 3'aTWAS overlap across ", length(plots), " views"),
-      ncol = panel_ncol(length(plots))
-    )
-    panel_dir <- file.path(output_dir, comparison_name, "Panels")
-    dir.create(panel_dir, recursive = TRUE, showWarnings = FALSE)
-    base <- file.path(panel_dir, paste0("Figure_", comparison_name, "_TWAS_AllViews"))
-    tw <- 4.0 * panel_ncol(length(plots)); th <- 1.0 + 5.0 * panel_nrow(length(plots))
-    save_grob(panel, paste0(base, ".png"), width = tw, height = th)
-    save_grob(panel, paste0(base, ".pdf"), width = tw, height = th)
-  }
   invisible(TRUE)
 }
 
@@ -4980,7 +4762,6 @@ run_twas_overlap_analysis <- function() {
 
   plot_twas_gene_support(gene_table, twas_fig_dir)
   export_twas_by_view(pas_table, gene_table, summary_table)
-  save_twas_comparison_panels(summary_table)
 
   invisible(list(mapping = mapping, pas = pas_table, genes = gene_table, summary = summary_table))
 }
@@ -5005,28 +4786,16 @@ run_twas_overlap_analysis <- function() {
 #                 Standard abundance call (Firth logistic).        Figure T1
 #   Time course   One model of all 40 animals:
 #                 ~ time + condition + time:condition.             Figure C1
-# Settings (environment variables):
-#   SEQUENCE_EXTRA=0              skip this whole section
-#   SEQUENCE_VALIDATION=0         skip the three validation stages only
-#   SEQUENCE_SIM_REPS=10          simulated data sets per scenario
-#   SEQUENCE_SIM_BASE=RT4_ZT10    comparison whose fitted values seed the simulation
-#   SEQUENCE_NULL_SPLITS=60       GSE151173 null splits (60 = all: 10 per time point)
-#   SEQUENCE_STABILITY_SUBSETS=25 leave-one-out subsets per comparison (25 = all)
-#   SEQUENCE_EXTERNAL_LIVER       path of GSE151173_PAS_RAW_Table.txt.gz (default: data/)
+# Sizes: 10 simulated data sets per scenario, seeded from RT4_ZT10; 60
+#   GSE151173 null splits (all: 10 per time point); 25 leave-one-out subsets
+#   per comparison (all). Input: data/GSE151173_PAS_RAW_Table.txt.gz.
 # =============================================================================
 
-extra_int <- function(name, default) {
-  v <- suppressWarnings(as.integer(Sys.getenv(name, as.character(default))))
-  if (is.na(v) || v < 0L) default else v
-}
-EXTRA_ON <- !identical(Sys.getenv("SEQUENCE_EXTRA", "1"), "0")
-VALIDATION_ON <- identical(Sys.getenv("SEQUENCE_VALIDATION", "0"), "1")   # off unless SEQUENCE_VALIDATION=1
-SIM_REPS <- extra_int("SEQUENCE_SIM_REPS", 10L)
-SIM_BASE <- Sys.getenv("SEQUENCE_SIM_BASE", "RT4_ZT10")
-NULL_SPLITS <- extra_int("SEQUENCE_NULL_SPLITS", 60L)
-STAB_N <- extra_int("SEQUENCE_STABILITY_SUBSETS", 25L)
+SIM_REPS <- 10L
+SIM_BASE <- "RT4_ZT10"
+NULL_SPLITS <- 60L
+STAB_N <- 25L
 EXTRA_SEED <- 20261204L
-APA_MIN_MEAN <- 5
 APA_FDR <- 0.10
 extra_status <- character()
 extra_note <- function(...) {
@@ -5072,13 +4841,9 @@ ef_combine <- function(plots, ncol, widths = NULL, title) {
 ef_save <- function(g, name, w, h) {
   dir.create(extra_dir, recursive = TRUE, showWarnings = FALSE)
   ggplot2::ggsave(file.path(extra_dir, paste0(name, ".png")), g, width = w, height = h, dpi = figure_dpi, bg = "white", limitsize = FALSE)
-  ggplot2::ggsave(file.path(extra_dir, paste0(name, ".pdf")), g, width = w, height = h, bg = "white", limitsize = FALSE)
+  ggplot2::ggsave(file.path(extra_dir, paste0(name, ".pdf")), g, width = w, height = h, bg = "white", limitsize = FALSE,
+                  device = pdf_device())
   message("Wrote ", name)
-}
-ensure_cran_package <- function(pkg) {
-  if (requireNamespace(pkg, quietly = TRUE)) return(TRUE)
-  suppressWarnings(try(utils::install.packages(pkg, repos = "https://cloud.r-project.org", quiet = TRUE), silent = TRUE))
-  requireNamespace(pkg, quietly = TRUE)
 }
 
 # =============================================================================
@@ -5260,20 +5025,20 @@ plot_simulation_figure <- function(s) {
     ggplot2::scale_colour_manual(values = EF_METHOD_COL) +
     ggplot2::scale_x_continuous(labels = scales::percent_format(accuracy = 1), expand = ggplot2::expansion(mult = 0.25)) +
     ggplot2::labs(title = "False calls and true changes found by the Standard call",
-                  subtitle = sprintf("Counts simulated from the %s fitted means, size factors and dispersion trends; %d data sets per scenario; k: %s, %s. Dashed line: BH %d%% target.",
-                                     EF_TIME[SIM_BASE], max(s$Replicates), EVS_K_METHOD, EVS_SHAPE, round(100 * BH_FDR_STANDARD)),
+                  subtitle = sprintf("Counts simulated from the %s fitted means, size factors and dispersion trends; %d data sets per scenario. Dashed line: BH %d%% target.",
+                                     EF_TIME[SIM_BASE], max(s$Replicates), round(100 * BH_FDR_STANDARD)),
                   x = NULL, y = NULL) +
     theme_evs_extra() + ggplot2::theme(panel.spacing = grid::unit(18, "pt"))
   ef_save(ef_combine(list(p), 1, title = "Figure V1 | Simulation: does EVS control false calls?"), "Figure_V1_Simulation", 12, 5)
 }
 
 # ---- Validation 2: real-data null splits (GSE151173) ---------------------------
-external_path <- function(env, name) {
-  cand <- c(Sys.getenv(env, ""), file.path(repo_root, "data", name), file.path(repo_root, name))
+external_path <- function(name) {
+  cand <- c(file.path(repo_root, "data", name), file.path(repo_root, name))
   cand <- cand[nzchar(cand) & file.exists(cand)]
   if (length(cand)) { input_files_used[[name]] <<- cand[1]; cand[1] } else NA_character_
 }
-external_liver_path <- function() external_path("SEQUENCE_EXTERNAL_LIVER", "GSE151173_PAS_RAW_Table.txt.gz")
+external_liver_path <- function() external_path("GSE151173_PAS_RAW_Table.txt.gz")
 
 read_external_counts <- function(path, sample_pattern) {
   con <- gzfile(path); hdr <- strsplit(readLines(con, n = 1L), "\t", fixed = TRUE)[[1]]; close(con)
@@ -5294,7 +5059,7 @@ read_external_counts <- function(path, sample_pattern) {
 
 run_null_split_validation <- function() {
   p <- external_liver_path()
-  if (is.na(p)) stop("GSE151173_PAS_RAW_Table.txt.gz not found (put it in data/ or set SEQUENCE_EXTERNAL_LIVER)")
+  if (is.na(p)) stop("GSE151173_PAS_RAW_Table.txt.gz not found (put it in data/)")
   x <- read_external_counts(p, "^WT[0-9]+ZT[0-9]+$")
   zt <- sub("^WT[0-9]+", "", colnames(x))
   if (length(unique(zt)) != 6L || any(table(zt) != 6L)) stop("expected six wild-type animals at each of six time points")
@@ -5397,18 +5162,33 @@ run_stability_validation <- function() {
 }
 
 # =============================================================================
-# ALTERNATIVE POLYADENYLATION
+# ALTERNATIVE POLYADENYLATION: POLY(A)-SITE USAGE
 # =============================================================================
-# Gene unit = gene symbol + chromosome + strand; PASs are ordered along the
-# direction of transcription by peak position (proximal = most 5').
-#  (i) usage change: edgeR quasi-likelihood GLM (robust) with offsets from the
-#      Original DESeq2 size factors of the comparison; diffSpliceDGE tests each
-#      PAS against the gene's other PASs; gene-level Simes p-values, BH.
-# (ii) direction: the two most used PASs (mean normalized count >= 5 each)
-#      form a proximal/distal pair; RED = treatment log2FC of the distal minus
-#      that of the proximal PAS, tested by the gene-level diffSpliceDGE test of
-#      the pair, BH across genes. RED > 0: distal shift (longer 3' end);
-#      RED < 0: proximal shift (shorter 3' end).
+# The outcome is usage, a PAS's share of its gene's reads, not abundance. Gene
+# unit = gene symbol + chromosome + strand; PASs are ordered along the direction
+# of transcription by peak position (proximal = most 5'). Genes with two or more
+# PASs are tested with DEXSeq, which models each PAS's counts against the counts
+# of the gene's other PASs in a negative binomial GLM with a sample effect per
+# gene, so any number of PASs per gene is handled; DEXSeq and edgeR diffSplice
+# were the most accurate methods for differential 3' UTR usage in the diffUTR
+# benchmark. edgeR's diffSpliceDGE tests a single coefficient only, so it cannot
+# test the 3-df time-by-recovery interaction; DEXSeq tests any nested pair of
+# models.
+#  (i) each recovery time (10 animals): ~ sample + exon + condition:exon
+#      against ~ sample + exon;
+# (ii) time course (40 animals): ~ sample + exon + time:exon + condition:exon +
+#      time:condition:exon against the same without time:condition:exon (3 df):
+#      PASs whose recovery effect on usage differs between the four times.
+# PAS level: BH-adjusted p (DEXSeq results). Gene level: DEXSeq perGeneQValue.
+# Direction: the usage-weighted position of the gene's PASs,
+#   PI = sum_i u_i (i - 1) / (m - 1)   (0: all reads at the most proximal PAS,
+#   1: all at the most distal), averaged over the animals of each group;
+#   dPI = recovery - control > 0 is a distal shift (longer 3' end), < 0 a
+#   proximal shift (shorter 3' end).
+# Usage of the significant PASs: for each time and data set (Original, EVS,
+#   published k = 5,000), the share of its Standard calls (among PASs of genes
+#   tested for usage) with a usage change (PAS padj < 0.10), against the share
+#   among the other tested PASs; Fisher's exact test, BH over all cells.
 pas_annotation <- function() {
   need <- c("Chromosome", "Strand", "Peak")
   if (!all(need %in% names(WTTS_Seq))) stop("the count file lacks PAS coordinates (Chromosome, Strand, Peak)")
@@ -5421,110 +5201,208 @@ pas_annotation <- function() {
   d
 }
 
-apa_fit <- function(counts, genes, sf, coldata) {
-  X <- stats::model.matrix(make_design_formula(coldata), coldata[colnames(counts), , drop = FALSE])
-  yy <- edgeR::DGEList(counts = counts, genes = genes)
-  yy$offset <- matrix(log(sf[colnames(counts)]), nrow = nrow(yy), ncol = ncol(yy), byrow = TRUE)
-  yy <- edgeR::estimateDisp(yy, X, robust = TRUE)
-  fit <- edgeR::glmQLFit(yy, X, robust = TRUE)
-  list(fit = fit, coef = ncol(X), ds = edgeR::diffSpliceDGE(fit, coef = ncol(X), geneid = "gene_unit", exonid = "PAS", verbose = FALSE))
+# PASs of multi-PAS genes in a count matrix, ordered within gene 5' -> 3'.
+apa_units <- function(y, ann) {
+  a <- ann[match(rownames(y), as.character(ann$feature_id)), , drop = FALSE]
+  ok <- !is.na(a$gene_unit) & rowSums(y) > 0
+  n_per <- table(a$gene_unit[ok])
+  keep <- ok & a$gene_unit %in% names(n_per[n_per >= 2])
+  a <- a[keep, , drop = FALSE]; a$PAS <- rownames(y)[keep]
+  a <- a[order(a$gene_unit, a$tx_pos), , drop = FALSE]
+  a$Position <- stats::ave(seq_len(nrow(a)), a$gene_unit, FUN = seq_along)
+  a$Sites <- stats::ave(seq_len(nrow(a)), a$gene_unit, FUN = length)
+  a
 }
 
+apa_dexseq <- function(y, a, sample_data, full, reduced) {
+  if (!requireNamespace("DEXSeq", quietly = TRUE) && requireNamespace("BiocManager", quietly = TRUE))
+    suppressWarnings(try(BiocManager::install("DEXSeq", ask = FALSE, update = FALSE), silent = TRUE))
+  if (!requireNamespace("DEXSeq", quietly = TRUE)) stop("the Bioconductor package DEXSeq is not installed")
+  cnt <- round(as.matrix(y[a$PAS, rownames(sample_data), drop = FALSE])); storage.mode(cnt) <- "integer"
+  dxd <- DEXSeq::DEXSeqDataSet(countData = cnt, sampleData = sample_data, design = full,
+                               featureID = a$PAS, groupID = a$gene_unit)
+  dxd <- DEXSeq::estimateSizeFactors(dxd)
+  dxd <- DEXSeq::estimateDispersions(dxd, formula = full, quiet = TRUE)
+  dxd <- DEXSeq::testForDEU(dxd, fullModel = full, reducedModel = reduced)
+  r <- DEXSeq::DEXSeqResults(dxd)
+  q <- DEXSeq::perGeneQValue(r)
+  list(pas = data.frame(Gene_unit = as.character(r$groupID), PAS = as.character(r$featureID), P = r$pvalue, padj = r$padj,
+                        stringsAsFactors = FALSE),
+       gene_q = q)
+}
+
+# Per-sample usage of each PAS within its gene, and the usage-weighted position.
+apa_usage <- function(y, a) {
+  cnt <- as.matrix(y[a$PAS, , drop = FALSE])
+  tot <- rowsum(cnt, a$gene_unit)[a$gene_unit, , drop = FALSE]
+  u <- cnt / ifelse(tot > 0, tot, NA_real_)
+  w <- (a$Position - 1) / (a$Sites - 1)
+  pi_s <- rowsum(u * w, a$gene_unit)            # PI per gene and sample (NA where the gene has no reads)
+  list(u = u, pi = pi_s)
+}
+
+grp_mean <- function(m, s) if (length(s)) rowMeans(m[, s, drop = FALSE], na.rm = TRUE) else rep(NA_real_, nrow(m))
+
 run_apa_analysis <- function() {
-  if (!requireNamespace("edgeR", quietly = TRUE)) stop("the Bioconductor package edgeR is not installed")
   ann <- pas_annotation()
-  gene_out <- list(); red_out <- list(); ctx <- list()
+  gene_out <- list(); pas_out <- list(); ctx <- list()
   for (cmp in as.character(comparison_table$comparison_name)) {
     reg <- paper_registry[[registry_key(cmp, "vst_evs")]]
     if (is.null(reg) || is.null(reg$analysis_results)) next
-    d0 <- reg$analysis_results$raw_dataset$dds
-    y <- DESeq2::counts(d0); sf <- DESeq2::sizeFactors(d0); cd <- reg$coldata
-    a <- ann[match(rownames(y), as.character(ann$feature_id)), , drop = FALSE]
-    ok <- !is.na(a$gene_unit)
-    n_per <- table(a$gene_unit[ok]); multi <- ok & a$gene_unit %in% names(n_per[n_per >= 2])
-    ctx[[cmp]] <- list(y = y, sf = sf, cd = cd, a = a)
-    if (sum(multi) >= 2L) {
-      f <- apa_fit(y[multi, , drop = FALSE], data.frame(gene_unit = a$gene_unit[multi], Gene = a$gene[multi], PAS = rownames(y)[multi]), sf, cd)
-      gt <- edgeR::topSpliceDGE(f$ds, test = "Simes", number = Inf, FDR = 1)
-      npas <- if ("NExons" %in% names(gt)) gt$NExons else as.integer(n_per[as.character(gt$gene_unit)])
-      gene_out[[cmp]] <- data.frame(Comparison = cmp, Gene = sub("\\|.*$", "", gt$gene_unit), Gene_unit = gt$gene_unit,
-                                    PAS_in_gene = npas, P = gt$P.Value, FDR = stats::p.adjust(gt$P.Value, "BH"))
-    }
-    nm <- rowMeans(sweep(y, 2, sf[colnames(y)], "/"))
-    cand <- data.frame(feature_id = rownames(y)[ok], unit = a$gene_unit[ok], gene = a$gene[ok], tx = a$tx_pos[ok],
-                       pos = a$pos[ok], mean = nm[ok], stringsAsFactors = FALSE)
-    cand <- cand[cand$mean >= APA_MIN_MEAN, , drop = FALSE]
-    cand <- cand[order(cand$unit, -cand$mean, cand$tx), , drop = FALSE]
-    top2 <- do.call(rbind, lapply(split(cand, cand$unit), function(z) if (nrow(z) >= 2L) z[1:2, , drop = FALSE] else NULL))
-    if (is.null(top2) || nrow(top2) < 4L) next
-    top2 <- top2[order(top2$unit, top2$tx), , drop = FALSE]
-    top2$role <- rep(c("proximal", "distal"), nrow(top2) / 2)
-    f2 <- apa_fit(y[top2$feature_id, , drop = FALSE], data.frame(gene_unit = top2$unit, Gene = top2$gene, PAS = top2$feature_id), sf, cd)
-    lfc <- f2$fit$coefficients[, f2$coef] / log(2)
-    g2 <- edgeR::topSpliceDGE(f2$ds, test = "gene", number = Inf, FDR = 1)
-    prox <- top2[top2$role == "proximal", , drop = FALSE]; dist <- top2[top2$role == "distal", , drop = FALSE]
-    red <- data.frame(Comparison = cmp, Gene = prox$gene, Gene_unit = prox$unit, Proximal_PAS = prox$feature_id,
-                      Distal_PAS = dist$feature_id, Distance_bp = abs(dist$pos - prox$pos),
-                      Mean_proximal = prox$mean, Mean_distal = dist$mean,
-                      RED_log2 = unname(lfc[match(dist$feature_id, top2$feature_id)] - lfc[match(prox$feature_id, top2$feature_id)]),
-                      stringsAsFactors = FALSE)
-    red$P <- g2$P.Value[match(red$Gene_unit, g2$gene_unit)]
-    red$FDR <- stats::p.adjust(red$P, "BH")
-    red$Significant <- is.finite(red$FDR) & red$FDR < APA_FDR
-    red$Direction <- ifelse(red$RED_log2 > 0, "Distal shift", "Proximal shift")
+    y <- DESeq2::counts(reg$analysis_results$raw_dataset$dds); cd <- reg$coldata
+    a <- apa_units(y, ann)
+    if (nrow(a) < 4L) next
+    sd <- data.frame(condition = factor(as.character(cd[colnames(y), "condition"]), levels = c("untrt", "trt")), row.names = colnames(y))
+    fit <- apa_dexseq(y, a, sd, ~ sample + exon + condition:exon, ~ sample + exon)
+    us <- apa_usage(y, a)
+    trt <- rownames(sd)[sd$condition == "trt"]; ctl <- rownames(sd)[sd$condition == "untrt"]
+    pas <- data.frame(Comparison = cmp, feature_id = a$PAS, Gene = a$gene, Gene_unit = a$gene_unit, Position = a$Position,
+                      Sites = a$Sites, Usage_control = grp_mean(us$u, ctl), Usage_recovery = grp_mean(us$u, trt), stringsAsFactors = FALSE)
+    pas$Delta_usage <- pas$Usage_recovery - pas$Usage_control
+    m <- match(paste(pas$Gene_unit, pas$feature_id), paste(fit$pas$Gene_unit, fit$pas$PAS))
+    pas$P <- fit$pas$P[m]; pas$padj <- fit$pas$padj[m]
+    pas$Usage_changed <- is.finite(pas$padj) & pas$padj < APA_FDR
+    g <- data.frame(Comparison = cmp, Gene_unit = rownames(us$pi), stringsAsFactors = FALSE)
+    g$Gene <- sub("\\|.*$", "", g$Gene_unit)
+    g$Sites <- as.integer(table(a$gene_unit)[g$Gene_unit])
+    g$PI_control <- grp_mean(us$pi, ctl); g$PI_recovery <- grp_mean(us$pi, trt); g$Delta_PI <- g$PI_recovery - g$PI_control
+    g$Gene_q <- unname(fit$gene_q[g$Gene_unit])
+    g$Significant <- is.finite(g$Gene_q) & g$Gene_q < APA_FDR
+    g$Direction <- ifelse(g$Delta_PI > 0, "Distal shift", "Proximal shift")
     le <- reg$evs$leading_edge_ids
-    red$Proximal_in_LE <- red$Proximal_PAS %in% le; red$Distal_in_LE <- red$Distal_PAS %in% le
-    red_out[[cmp]] <- red
+    pas$In_Leading_Edge <- pas$feature_id %in% le
+    gene_out[[cmp]] <- g; pas_out[[cmp]] <- pas
+    ctx[[cmp]] <- list(y = y, cd = cd, a = a, sd = sd)
+    message(sprintf("[APA %s] %d genes, %d PASs tested; %d genes and %d PASs with a usage change", cmp, nrow(g), nrow(pas),
+                    sum(g$Significant), sum(pas$Usage_changed)))
   }
-  gene_tab <- dplyr::bind_rows(gene_out); red_tab <- dplyr::bind_rows(red_out)
-  if (!nrow(red_tab)) stop("no gene had two PASs with enough reads for the proximal/distal test")
-  save_csv(gene_tab, file.path(summary_table_dir, "Table_APA_Gene_Usage_Simes.csv"))
-  save_csv(red_tab, file.path(summary_table_dir, "Table_APA_Proximal_Distal.csv"))
-  summ <- do.call(rbind, lapply(as.character(comparison_table$comparison_name), function(cmp) {
-    r <- red_tab[red_tab$Comparison == cmp, , drop = FALSE]; g <- gene_tab[gene_tab$Comparison == cmp, , drop = FALSE]
-    data.frame(Comparison = cmp, Genes_usage_tested = nrow(g), Genes_usage_changed = sum(g$FDR < APA_FDR, na.rm = TRUE),
-               Genes_pair_tested = nrow(r), Distal_shift = sum(r$Significant & r$Direction == "Distal shift"),
-               Proximal_shift = sum(r$Significant & r$Direction == "Proximal shift"),
-               Significant_with_PAS_in_LE = sum(r$Significant & (r$Proximal_in_LE | r$Distal_in_LE)))
+  gene_tab <- dplyr::bind_rows(gene_out); pas_tab <- dplyr::bind_rows(pas_out)
+  if (!nrow(gene_tab)) stop("no gene with two or more PASs could be tested")
+  save_csv(gene_tab, file.path(summary_table_dir, "Table_APA_Gene_Usage.csv"))
+  save_csv(pas_tab, file.path(summary_table_dir, "Table_APA_PAS_Usage.csv"))
+  summ <- do.call(rbind, lapply(names(gene_out), function(cmp) {
+    g <- gene_out[[cmp]]; p <- pas_out[[cmp]]
+    data.frame(Comparison = cmp, Genes_tested = nrow(g), Genes_usage_changed = sum(g$Significant),
+               Distal_shift = sum(g$Significant & g$Direction == "Distal shift"),
+               Proximal_shift = sum(g$Significant & g$Direction == "Proximal shift"),
+               PAS_tested = nrow(p), PAS_usage_changed = sum(p$Usage_changed),
+               PAS_usage_changed_in_Leading_Edge = sum(p$Usage_changed & p$In_Leading_Edge))
   }))
   save_csv(summ, file.path(summary_table_dir, "Table_APA_Summary.csv"))
-  extra_results$apa <<- list(gene = gene_tab, red = red_tab, summary = summ, ann = ann, ctx = ctx)
+  extra_results$apa <<- list(gene = gene_tab, pas = pas_tab, summary = summ, ann = ann, ctx = ctx)
+  enr <- apa_significant_site_usage(pas_tab)
+  extra_results$apa$significant_sites <<- enr
   invisible(extra_results$apa)
 }
 
+# Standard calls of each data set, by comparison.
+data_set_standard_ids <- function(cmp) {
+  out <- list()
+  ar <- paper_registry[[registry_key(cmp, "vst_evs")]]$analysis_results
+  if (!is.null(ar)) {
+    s <- function(r) if (is.null(r) || !nrow(r)) character(0) else as.character(r$feature_id)[r$standard_flag %in% TRUE]
+    out[["Original"]] <- s(ar$raw_dataset$results)
+    out[["EVS"]] <- c(s(ar$leading_edge_dataset$results), s(ar$remainder_dataset$results))
+  }
+  f <- file.path(output_dir, "Full_Results", paste0("Table_All_PAS_", cmp, "_Published_EVS_raw.csv.gz"))
+  if (file.exists(f)) {
+    p <- utils::read.csv(f, stringsAsFactors = FALSE, colClasses = c(feature_id = "character"))
+    out[["Published k = 5,000"]] <- p$feature_id[p$standard_flag %in% c(TRUE, "TRUE")]
+  }
+  out
+}
+
+apa_significant_site_usage <- function(pas_tab) {
+  rows <- list()
+  for (cmp in unique(pas_tab$Comparison)) {
+    p <- pas_tab[pas_tab$Comparison == cmp & is.finite(pas_tab$padj), , drop = FALSE]
+    sets <- data_set_standard_ids(cmp)
+    for (ds in names(sets)) {
+      sig <- p$feature_id %in% sets[[ds]]
+      a1 <- sum(sig & p$Usage_changed); b1 <- sum(sig & !p$Usage_changed)
+      a0 <- sum(!sig & p$Usage_changed); b0 <- sum(!sig & !p$Usage_changed)
+      ft <- if (a1 + b1 > 0 && a0 + b0 > 0) stats::fisher.test(matrix(c(a1, b1, a0, b0), 2)) else NULL
+      d <- p[sig & p$Usage_changed, , drop = FALSE]
+      rows[[length(rows) + 1L]] <- data.frame(
+        Comparison = cmp, Data_set = ds, Significant_PAS_tested = a1 + b1, Usage_changed = a1,
+        Share_usage_changed = if (a1 + b1) a1 / (a1 + b1) else NA_real_,
+        Other_PAS_tested = a0 + b0, Other_usage_changed = a0, Share_other = if (a0 + b0) a0 / (a0 + b0) else NA_real_,
+        Odds_ratio = if (is.null(ft)) NA_real_ else unname(ft$estimate), P = if (is.null(ft)) NA_real_ else ft$p.value,
+        Usage_up = sum(d$Delta_usage > 0), Usage_down = sum(d$Delta_usage < 0), stringsAsFactors = FALSE)
+    }
+  }
+  out <- dplyr::bind_rows(rows)
+  if (nrow(out)) out$BH <- stats::p.adjust(out$P, "BH")
+  save_csv(out, file.path(summary_table_dir, "Table_APA_Significant_PAS_Usage.csv"))
+  out
+}
+
+# Time course: usage effect of recovery that differs between the four times.
+run_apa_time_course <- function() {
+  ann <- if (!is.null(extra_results$apa$ann)) extra_results$apa$ann else pas_annotation()
+  arm <- sub("_[0-9]+$", "", meta_all$id)
+  tmap <- c(R0 = "T0", ZT6 = "T0", R2 = "T2", ZT8 = "T2", R4 = "T4", ZT10 = "T4", R8 = "T8", ZT14 = "T8")
+  sd <- data.frame(time = factor(unname(tmap[arm]), levels = c("T0", "T2", "T4", "T8")),
+                   condition = factor(as.character(meta_all$condition), levels = c("untrt", "trt")), row.names = meta_all$id)
+  y <- coerce_raw_count_matrix_for_deseq2(WTTS_Seq[, meta_all$id, drop = FALSE], context = "APA time-course matrix")
+  a <- apa_units(y, ann)
+  fit <- apa_dexseq(y, a, sd, ~ sample + exon + time:exon + condition:exon + time:condition:exon,
+                    ~ sample + exon + time:exon + condition:exon)
+  us <- apa_usage(y, a)
+  g <- data.frame(Gene_unit = rownames(us$pi), stringsAsFactors = FALSE); g$Gene <- sub("\\|.*$", "", g$Gene_unit)
+  g$Sites <- as.integer(table(a$gene_unit)[g$Gene_unit])
+  g$Gene_q <- unname(fit$gene_q[g$Gene_unit])
+  g$Time_varying <- is.finite(g$Gene_q) & g$Gene_q < APA_FDR
+  for (tl in levels(sd$time)) {
+    tr <- rownames(sd)[sd$time == tl & sd$condition == "trt"]; ct <- rownames(sd)[sd$time == tl & sd$condition == "untrt"]
+    g[[paste0("Delta_PI_", tl)]] <- grp_mean(us$pi, tr) - grp_mean(us$pi, ct)
+  }
+  pas <- data.frame(feature_id = a$PAS, Gene = a$gene, Gene_unit = a$gene_unit, Position = a$Position, Sites = a$Sites, stringsAsFactors = FALSE)
+  m <- match(paste(pas$Gene_unit, pas$feature_id), paste(fit$pas$Gene_unit, fit$pas$PAS))
+  pas$P <- fit$pas$P[m]; pas$padj <- fit$pas$padj[m]
+  save_csv(g, file.path(summary_table_dir, "Table_APA_TimeCourse_Gene.csv"))
+  save_csv(pas, file.path(summary_table_dir, "Table_APA_TimeCourse_PAS.csv"))
+  message(sprintf("[APA time course] %d genes tested; %d with a time-varying usage effect of recovery", nrow(g), sum(g$Time_varying)))
+  extra_results$apa_time <<- list(gene = g, pas = pas)
+  invisible(extra_results$apa_time)
+}
+
 plot_apa_figure <- function(apa, twas_keys) {
-  red <- apa$red; summ <- apa$summary
-  nsig <- tapply(red$Significant, red$Comparison, sum)
-  cmp <- names(nsig)[which.max(nsig)]                    # time point with the most shifts
-  v <- red[red$Comparison == cmp & is.finite(red$RED_log2) & is.finite(red$P), , drop = FALSE]
+  gt <- apa$gene; summ <- apa$summary
+  nsig <- tapply(gt$Significant, gt$Comparison, sum)
+  cmp <- names(nsig)[which.max(nsig)]                    # time point with the most usage changes
+  v <- gt[gt$Comparison == cmp & is.finite(gt$Delta_PI) & is.finite(gt$Gene_q), , drop = FALSE]
   v$Shift <- factor(ifelse(v$Significant, v$Direction, "Not significant"), levels = c("Distal shift", "Proximal shift", "Not significant"))
   v$TWAS <- gene_key(v$Gene) %in% twas_keys
+  v$y <- -log10(pmax(v$Gene_q, 1e-12))
   sig <- v[v$Significant, , drop = FALSE]
-  lab <- unique(rbind(utils::head(sig[order(sig$P), ], 8), sig[sig$TWAS, , drop = FALSE]))
-  lab <- utils::head(lab[order(lab$P), , drop = FALSE], 10)
-  lab$Label <- ifelse(lab$TWAS, paste0(lab$Gene, " †"), lab$Gene)
+  named <- sig[!grepl("^(LOC[0-9]|RGD[0-9]|NEWGENE)", sig$Gene), , drop = FALSE]   # labels and examples: named genes only
+  # Labelled: the 8 most significant genes and every significant 3'aTWAS gene
+  # (at most 14 labels). Circled: the significant 3'aTWAS genes.
+  lab <- unique(rbind(utils::head(named[order(named$Gene_q, -abs(named$Delta_PI)), ], 8), named[named$TWAS, , drop = FALSE]))
+  lab <- utils::head(lab[order(!lab$TWAS, lab$Gene_q), , drop = FALSE], 14)
+  ring <- sig[sig$TWAS, , drop = FALSE]
   shift_col <- c("Distal shift" = EF_DIST, "Proximal shift" = EF_PROX, "Not significant" = EF_NS)
-  xr <- max(abs(v$RED_log2)) * 1.05
-  pV <- ggplot2::ggplot(v, ggplot2::aes(RED_log2, -log10(P), colour = Shift)) +
+  xr <- max(abs(v$Delta_PI), 0.05) * 1.05
+  pV <- ggplot2::ggplot(v, ggplot2::aes(Delta_PI, y, colour = Shift)) +
     ggplot2::geom_point(data = v[v$Shift == "Not significant", ], size = 0.9, alpha = 0.6) +
     ggplot2::geom_point(data = v[v$Shift != "Not significant", ], size = 1.6, alpha = 0.9) +
     ggplot2::geom_vline(xintercept = 0, colour = EF_AX, linewidth = 0.4) +
+    ggplot2::geom_hline(yintercept = -log10(APA_FDR), colour = EF_AX, linewidth = 0.3, linetype = "dashed") +
     ggplot2::scale_colour_manual(values = shift_col, drop = FALSE) +
     ggplot2::scale_x_continuous(limits = c(-1.55 * xr, 1.55 * xr), breaks = pretty(c(-xr, xr)), expand = ggplot2::expansion(mult = 0.01)) +
     ggplot2::labs(title = "Recovery shifts which poly(A) site is used",
-                  subtitle = sprintf("%s. Each dot is a gene (its two most used PASs). Coloured: FDR < %.2f. † = 3'aTWAS gene.", EF_TIME[cmp], APA_FDR),
-                  x = "<-  Shift toward proximal site (shorter 3' end)          Shift toward distal site (longer 3' end)  ->",
-                  y = expression(-log[10]~italic(p))) +
+                  subtitle = sprintf("%s. Each dot is a gene with two or more PASs (DEXSeq). Coloured: gene q < %.2f.\nLabelled: the 8 most significant named genes and the 3'aTWAS genes. Circled: 3'aTWAS gene.", EF_TIME[cmp], APA_FDR),
+                  x = "<-  Toward proximal sites (shorter 3' end)      Change in usage-weighted PAS position      Toward distal sites (longer 3' end)  ->",
+                  y = expression(-log[10]~italic(q)[gene])) +
     theme_evs_extra()
-  if (nrow(lab)) {
-    pV <- pV + ggplot2::geom_point(data = lab, shape = 21, size = 3.2, colour = EF_INK, fill = NA, stroke = 0.6)
-    for (sd in c(-1, 1)) {
-      ls <- lab[sign(lab$RED_log2) == sd, , drop = FALSE]
-      if (nrow(ls)) pV <- pV + ggrepel::geom_text_repel(
-        data = ls, ggplot2::aes(label = Label), colour = EF_INK, fontface = "italic", size = 3.2,
-        xlim = if (sd < 0) c(-Inf, -1.05 * xr) else c(1.05 * xr, Inf), direction = "y", hjust = if (sd < 0) 1 else 0,
-        min.segment.length = 0, segment.colour = EF_AX, segment.size = 0.3, box.padding = 0.3, max.overlaps = Inf, seed = 3)
-    }
+  if (nrow(ring)) pV <- pV + ggplot2::geom_point(data = ring, shape = 21, size = 3.2, colour = EF_INK, fill = NA, stroke = 0.6)
+  if (nrow(lab)) for (sdn in c(-1, 1)) {
+    ls <- lab[sign(lab$Delta_PI) == sdn, , drop = FALSE]
+    if (nrow(ls)) pV <- pV + ggrepel::geom_text_repel(
+      data = ls, ggplot2::aes(label = Gene), colour = EF_INK, fontface = "italic", size = 3.2,
+      xlim = if (sdn < 0) c(-Inf, -1.05 * xr) else c(1.05 * xr, Inf), direction = "y", hjust = if (sdn < 0) 1 else 0,
+      min.segment.length = 0, segment.colour = EF_AX, segment.size = 0.3, box.padding = 0.3, max.overlaps = Inf, seed = 3)
   }
   cnt <- data.frame(Comparison = factor(rep(EF_TIME[summ$Comparison], 2), levels = unname(EF_TIME)),
                     Shift = rep(c("Distal shift", "Proximal shift"), each = nrow(summ)), n = c(summ$Distal_shift, summ$Proximal_shift))
@@ -5536,18 +5414,24 @@ plot_apa_figure <- function(apa, twas_keys) {
                       hjust = 0, size = 3.1, colour = c(EF_DIST, EF_PROX)) +
     ggplot2::scale_fill_manual(values = shift_col[1:2], guide = "none") +
     ggplot2::scale_y_continuous(labels = function(x) scales::comma(abs(x)), limits = c(-1.4, 1.4) * ymax) +
-    ggplot2::labs(title = "Shifts at each recovery time", subtitle = sprintf("Genes with FDR < %.2f", APA_FDR), x = NULL, y = "Genes") +
+    ggplot2::labs(title = "Usage shifts at each recovery time", subtitle = sprintf("Genes with q < %.2f", APA_FDR), x = NULL, y = "Genes") +
     theme_evs_extra()
   top_row <- ef_combine(list(ef_tag(pV, "A"), ef_tag(pC, "B")), 2, widths = c(1.6, 1),
-                        title = "Figure A1 | Alternative polyadenylation during recovery")
-  ex <- c(utils::head(sig$Gene_unit[sig$RED_log2 > 0][order(sig$P[sig$RED_log2 > 0])], 2),
-          utils::head(sig$Gene_unit[sig$RED_log2 < 0][order(sig$P[sig$RED_log2 < 0])], 2))
-  if (!length(ex)) { ef_save(top_row, "Figure_A1_APA", 13.5, 5.6); return(invisible(TRUE)) }
+                        title = "Figure A1 | Poly(A)-site usage during recovery")
+  # Examples: in each direction, the two significant genes with the largest
+  # |dPI| x -log10(gene q) (effect times evidence, as in HBFSS) among genes
+  # with reads in every animal, so usage is defined for each animal shown.
   cx <- apa$ctx[[cmp]]
-  nc <- sweep(cx$y, 2, cx$sf[colnames(cx$y)], "/")
+  tot <- rowsum(as.matrix(cx$y[cx$a$PAS, , drop = FALSE]), cx$a$gene_unit)
+  sx <- named[named$Gene_unit %in% rownames(tot)[rowSums(tot > 0) == ncol(tot)], , drop = FALSE]
+  sx$score <- abs(sx$Delta_PI) * -log10(pmax(sx$Gene_q, 1e-300))
+  ex <- c(utils::head(sx$Gene_unit[sx$Delta_PI > 0][order(-sx$score[sx$Delta_PI > 0])], 2),
+          utils::head(sx$Gene_unit[sx$Delta_PI < 0][order(-sx$score[sx$Delta_PI < 0])], 2))
+  if (!length(ex)) { ef_save(top_row, "Figure_A1_APA", 13.5, 5.6); return(invisible(TRUE)) }
   rows <- lapply(ex, function(u) {
-    w <- which(cx$a$gene_unit %in% u); w <- w[order(cx$a$tx_pos[w])]
-    sh <- sweep(nc[w, , drop = FALSE], 2, pmax(colSums(nc[w, , drop = FALSE]), 1e-12), "/")
+    w <- cx$a$PAS[cx$a$gene_unit == u]
+    cnt_u <- as.matrix(cx$y[w, , drop = FALSE])
+    sh <- sweep(cnt_u, 2, pmax(colSums(cnt_u), 1e-12), "/")
     g <- sub("\\|.*$", "", u); dir <- v$Direction[match(u, v$Gene_unit)]
     data.frame(Gene = sprintf("%s (%s)", g, if (identical(dir, "Distal shift")) "distal" else "proximal"),
                PAS = rep(seq_along(w), times = ncol(sh)), Sample = rep(colnames(sh), each = length(w)),
@@ -5568,224 +5452,73 @@ plot_apa_figure <- function(apa, twas_keys) {
                                 expand = ggplot2::expansion(add = 0.4)) +
     ggplot2::scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
     ggplot2::labs(title = "Strongest shifts: share of the gene's reads at each poly(A) site",
-                  subtitle = sprintf("Strongest distal and proximal shifts at %s; all PASs of the gene, 5' to 3'.\nDots: animals. Lines: group means.", EF_TIME[cmp]),
+                  subtitle = sprintf("Two strongest distal and proximal shifts at %s (|change in position| x -log10 q; genes with reads in every animal); all PASs of the gene, 5' to 3'.\nDots: animals. Lines: group means.", EF_TIME[cmp]),
                   x = NULL, y = "Share of gene's reads") +
     theme_evs_extra() + ggplot2::theme(strip.text = ggplot2::element_text(face = "bold.italic"))
   ef_save(gridExtra::arrangeGrob(top_row, ggplot2::ggplotGrob(ef_tag(pE, "C")), ncol = 1, heights = c(1.15, 1)),
           "Figure_A1_APA", 13.5, 10.5)
 }
 
-# =============================================================================
-# 3'aTWAS ENRICHMENT
-# =============================================================================
-# Per comparison, gene-level outcome Y and the 3'aTWAS indicator (rat ortholog
-# of a 3'aTWAS gene), Firth logistic regression Y ~ TWAS + log1p(PASs in gene)
-# + log1p(mean count), profile-likelihood 95% intervals (logistf; ordinary
-# logistic regression with Wald intervals if logistf cannot be installed).
-# Outcomes: differential APA (gene Simes FDR < 0.10); Standard abundance call
-# at any PAS of the gene, Original and EVS (Leading Edge or Remainder), on
-# the same gene background. Background: genes with a human ortholog
-# (babelgene), else every annotated gene. BH across all tests.
-twas_logistic <- function(g) {
-  na <- data.frame(OR = NA_real_, Lower95 = NA_real_, Upper95 = NA_real_, P = NA_real_, Fit = NA_character_)
-  if (nrow(g) < 10L || !any(g$TWAS) || all(g$TWAS) || !any(g$Y) || all(g$Y)) { na$Fit <- "not estimable"; return(na) }
-  g$TWAS01 <- as.numeric(g$TWAS); g$Y01 <- as.numeric(g$Y)
-  form <- Y01 ~ TWAS01 + log1p(nPAS) + log1p(mean_count)
-  if (ensure_cran_package("logistf")) {
-    f <- tryCatch(logistf::logistf(form, data = g, plconf = 2L), error = function(e) NULL)
-    if (!is.null(f)) return(data.frame(OR = exp(unname(f$coefficients["TWAS01"])), Lower95 = exp(unname(f$ci.lower["TWAS01"])),
-                                       Upper95 = exp(unname(f$ci.upper["TWAS01"])), P = unname(f$prob["TWAS01"]),
-                                       Fit = "Firth logistic (profile CI)"))
-  }
-  f <- tryCatch(stats::glm(form, data = g, family = stats::binomial()), error = function(e) NULL)
-  if (is.null(f)) { na$Fit <- "fit failed"; return(na) }
-  cf <- summary(f)$coefficients["TWAS01", ]
-  data.frame(OR = exp(cf[1]), Lower95 = exp(cf[1] - 1.96 * cf[2]), Upper95 = exp(cf[1] + 1.96 * cf[2]), P = cf[4],
-             Fit = "logistic (Wald CI; logistf unavailable)")
-}
-
-run_twas_enrichment <- function(mapping) {
-  hit <- unique(mapping$gene_key[!is.na(mapping$gene_key)])
-  rat <- unique(OrigID_Symbol$gene_symbol[valid_gene_symbol(OrigID_Symbol$gene_symbol)])
-  bgkey <- NULL
-  if (requireNamespace("babelgene", quietly = TRUE)) {
-    bg <- tryCatch(as.data.frame(babelgene::orthologs(genes = rat, species = TWAS_TARGET_SPECIES, human = FALSE,
-                                                      min_support = TWAS_ORTHOLOG_MIN_SUPPORT, top = FALSE)), error = function(e) NULL)
-    if (!is.null(bg) && "symbol" %in% names(bg)) bgkey <- unique(gene_key(bg$symbol))
-  }
-  if (is.null(bgkey)) extra_note("3'aTWAS enrichment: ortholog background unavailable; every annotated gene used as background")
-  rows <- list()
-  add <- function(g, cmp, endpoint) {
-    if (!is.null(bgkey)) g <- g[g$gene_key %in% bgkey, , drop = FALSE]
-    g$TWAS <- g$gene_key %in% hit
-    rows[[length(rows) + 1L]] <<- cbind(data.frame(Comparison = cmp, Endpoint = endpoint, Genes = nrow(g), TWAS_genes = sum(g$TWAS),
-      Positive_genes = sum(g$Y), Overlap = sum(g$Y & g$TWAS),
-      Overlap_genes = paste(sort(unique(g$gene[g$Y & g$TWAS])), collapse = ";")), twas_logistic(g))
-  }
-  for (cmp in as.character(comparison_table$comparison_name)) {
-    reg <- paper_registry[[registry_key(cmp, "vst_evs")]]
-    if (is.null(reg) || is.null(reg$analysis_results)) next
-    ar <- reg$analysis_results
-    o <- ar$raw_dataset$results
-    e_std <- c(ar$leading_edge_dataset$results$feature_id[ar$leading_edge_dataset$results$standard_flag %in% TRUE],
-               ar$remainder_dataset$results$feature_id[ar$remainder_dataset$results$standard_flag %in% TRUE])
-    d <- data.frame(feature_id = o$feature_id, gene = o$gene_symbol, bm = o$baseMean,
-                    s_o = o$standard_flag %in% TRUE, s_e = o$feature_id %in% e_std, stringsAsFactors = FALSE)
-    d <- d[valid_gene_symbol(d$gene), , drop = FALSE]; d$gene_key <- gene_key(d$gene)
-    for (m in c("Original", "EVS")) {
-      col <- if (m == "Original") "s_o" else "s_e"
-      g <- d |> dplyr::group_by(gene_key) |>
-        dplyr::summarise(gene = dplyr::first(gene), Y = any(.data[[col]]), nPAS = dplyr::n(),
-                         mean_count = mean(bm, na.rm = TRUE), .groups = "drop")
-      add(as.data.frame(g), cmp, paste("Abundance:", m))
-    }
-    if (!is.null(extra_results$apa)) {
-      z <- extra_results$apa$gene[extra_results$apa$gene$Comparison == cmp, , drop = FALSE]
-      if (nrow(z)) {
-        z <- z[valid_gene_symbol(z$Gene), , drop = FALSE]; z$gene_key <- gene_key(z$Gene)
-        um <- tapply(d$bm, d$gene_key, mean)
-        g <- z |> dplyr::group_by(gene_key) |>
-          dplyr::summarise(gene = dplyr::first(Gene), Y = any(FDR < APA_FDR, na.rm = TRUE), nPAS = sum(PAS_in_gene), .groups = "drop")
-        g <- as.data.frame(g); g$mean_count <- as.numeric(um[g$gene_key]); g$mean_count[!is.finite(g$mean_count)] <- 0
-        add(g, cmp, "Differential APA")
-      }
-    }
-  }
-  d <- dplyr::bind_rows(rows)
-  if (!nrow(d)) stop("no enrichment test could be set up")
-  d$BH <- NA_real_; w <- is.finite(d$P); d$BH[w] <- stats::p.adjust(d$P[w], "BH")
-  save_csv(d, file.path(summary_table_dir, "Table_TWAS_Enrichment.csv"))
-  extra_results$enrichment <<- d
-  invisible(d)
-}
-
-plot_twas_enrichment_figure <- function(d) {
-  ep <- c("Differential APA", "Abundance: Original", "Abundance: EVS")
-  d <- d[d$Endpoint %in% ep, , drop = FALSE]
-  d$Endpoint <- factor(d$Endpoint, levels = rev(ep)); d$Time <- factor(EF_TIME[d$Comparison], levels = unname(EF_TIME))
-  d$l2 <- ifelse(is.finite(d$OR), pmax(-2, pmin(2, log2(d$OR))), NA_real_)
-  d$lab <- ifelse(is.finite(d$OR), sprintf("%.1f%s\n%d %s", d$OR, ifelse(is.finite(d$BH) & d$BH < 0.05, "*", ""), d$Overlap,
-                                           ifelse(d$Overlap == 1, "gene", "genes")),
-                  sprintf("n/a\n%d %s", d$Overlap, ifelse(d$Overlap == 1, "gene", "genes")))
-  p <- ggplot2::ggplot(d, ggplot2::aes(Time, Endpoint, fill = l2)) +
-    ggplot2::geom_tile(colour = "white", linewidth = 2) +
-    ggplot2::geom_text(ggplot2::aes(label = lab, colour = !is.na(l2) & abs(l2) > 1), size = 3.6, lineheight = 0.95, fontface = "bold") +
-    ggplot2::scale_fill_gradient2(low = EF_PROX, mid = "#F4F5F7", high = EF_DIST, midpoint = 0, limits = c(-2, 2), na.value = "#E6EAEE",
-                                  breaks = log2(c(0.25, 0.5, 1, 2, 4)), labels = c("0.25", "0.5", "1", "2", "4"), name = "Odds ratio") +
-    ggplot2::scale_colour_manual(values = c(`TRUE` = "white", `FALSE` = EF_INK), guide = "none") +
-    ggplot2::scale_x_discrete(position = "top", expand = c(0, 0)) + ggplot2::scale_y_discrete(expand = c(0, 0)) +
-    ggplot2::labs(title = "Are 3'aTWAS genes over-represented among genes that respond to recovery?",
-                  subtitle = "Odds ratio from logistic regression (adjusted for PASs per gene and expression). * BH q < 0.05. Genes = 3'aTWAS genes called.",
-                  x = NULL, y = NULL) +
-    theme_evs_extra() + ggplot2::theme(panel.grid = ggplot2::element_blank(), axis.line = ggplot2::element_blank(),
-                                       axis.ticks = ggplot2::element_blank(), axis.text = ggplot2::element_text(colour = EF_INK, size = 11),
-                                       legend.position = "right", legend.title = ggplot2::element_text(colour = EF_INK, size = 9),
-                                       legend.key.height = grid::unit(26, "pt"))
-  ef_save(ef_combine(list(p), 1, title = "Figure T1 | 3'aTWAS enrichment"), "Figure_T1_3aTWAS_Enrichment", 10.5, 4.6)
-}
-
-# =============================================================================
-# 40-SAMPLE TIME-COURSE MODEL
-# =============================================================================
-# All 40 animals in one DESeq2 model, ~ time + condition + time:condition (time
-# = recovery time point, each with its own control group), power dispersion
-# trend as in the pairwise analyses. Per-time recovery effect: Wald test of the
-# condition effect at that time (main + interaction). Time-varying effect: LRT
-# of the full model against ~ time + condition. BH < 0.10 throughout.
-run_time_course <- function() {
-  arm <- sub("_[0-9]+$", "", meta_all$id)
-  tmap <- c(R0 = "T0", ZT6 = "T0", R2 = "T2", ZT8 = "T2", R4 = "T4", ZT10 = "T4", R8 = "T8", ZT14 = "T8")
-  cd <- data.frame(time = factor(unname(tmap[arm]), levels = c("T0", "T2", "T4", "T8")),
-                   condition = meta_all$condition, row.names = meta_all$id)
-  raw <- coerce_raw_count_matrix_for_deseq2(WTTS_Seq[, meta_all$id, drop = FALSE], context = "time-course matrix")
-  raw <- raw[rowSums(raw) > 0, , drop = FALSE]
-  dds <- DESeq2::DESeqDataSetFromMatrix(raw, colData = cd, design = ~ time + condition + time:condition)
-  dds <- DESeq2::estimateSizeFactors(dds)
-  dds <- DESeq2::estimateDispersionsGeneEst(dds)
-  dds <- fit_view_trend(dds, "TimeCourse_40_samples")
-  dds <- map_dispersions(dds)
-  lrt <- DESeq2::nbinomLRT(dds, reduced = ~ time + condition)
-  int <- as.data.frame(DESeq2::results(lrt, alpha = BH_FDR_STANDARD))
-  w <- DESeq2::nbinomWaldTest(dds)
-  rn <- DESeq2::resultsNames(w); main <- grep("^condition_", rn, value = TRUE)
-  out <- data.frame(feature_id = rownames(raw), gene_symbol = OrigID_Symbol$gene_symbol[match(rownames(raw), OrigID_Symbol$feature_id)],
-                    baseMean = S4Vectors::mcols(w)$baseMean, LRT_time_varying_p = int$pvalue, LRT_time_varying_padj = int$padj,
-                    stringsAsFactors = FALSE)
-  for (tl in c("T0", "T2", "T4", "T8")) {
-    inter <- grep(paste0("^time", tl, "\\.condition"), rn, value = TRUE)
-    r <- DESeq2::results(w, contrast = list(c(main, inter)), alpha = BH_FDR_STANDARD)
-    out[[paste0("LFC_", tl)]] <- r$log2FoldChange; out[[paste0("padj_", tl)]] <- r$padj
-  }
-  sig <- function(q) sum(!is.na(q) & q < BH_FDR_STANDARD)
-  pair <- function(cmp, m) {
-    ar <- paper_registry[[registry_key(cmp, "vst_evs")]]$analysis_results
-    if (is.null(ar)) return(NA_integer_)
-    if (m == "Original") sig(ar$raw_dataset$results$padj) else sig(ar$leading_edge_dataset$results$padj) + sig(ar$remainder_dataset$results$padj)
-  }
-  cmps <- as.character(comparison_table$comparison_name)
-  summ <- data.frame(Comparison = cmps, Time = unname(EF_TIME[cmps]),
-                     Joint_model_40 = vapply(c("T0", "T2", "T4", "T8"), function(tl) sig(out[[paste0("padj_", tl)]]), integer(1)),
-                     Original_10 = vapply(cmps, pair, integer(1), m = "Original"),
-                     EVS_10 = vapply(cmps, pair, integer(1), m = "EVS"),
-                     Time_varying_LRT = sig(out$LRT_time_varying_padj), PAS_tested = nrow(out), row.names = NULL)
-  save_csv(out, file.path(summary_table_dir, "Table_TimeCourse_PAS.csv"))
-  save_csv(summ, file.path(summary_table_dir, "Table_TimeCourse_Summary.csv"))
-  extra_results$time_course <<- list(pas = out, summary = summ)
-  invisible(extra_results$time_course)
-}
-
-plot_time_course_figure <- function(tc, twas_keys) {
-  s <- tc$summary
-  lv <- c("Original (no EVS), 10 animals", "EVS, 10 animals", "Joint model, 40 animals")
-  bars <- data.frame(Time = factor(rep(s$Time, 3), levels = unname(EF_TIME)), Model = factor(rep(lv, each = nrow(s)), levels = lv),
-                     n = c(s$Original_10, s$EVS_10, s$Joint_model_40))
-  pT <- ggplot2::ggplot(bars, ggplot2::aes(Time, n, fill = Model)) +
+# Figure A2: how many of each data set's Standard calls are usage changes.
+plot_apa_significant_sites_figure <- function(enr) {
+  if (is.null(enr) || !nrow(enr)) return(invisible(FALSE))
+  ds_lv <- c("Original", "EVS", "Published k = 5,000")
+  d <- enr[enr$Significant_PAS_tested > 0, , drop = FALSE]
+  if (!nrow(d)) return(invisible(FALSE))
+  d$Time <- factor(EF_TIME[d$Comparison], levels = unname(EF_TIME))
+  d$Data_set <- factor(d$Data_set, levels = ds_lv)
+  d$lab <- sprintf("%d/%d%s", d$Usage_changed, d$Significant_PAS_tested, ifelse(is.finite(d$BH) & d$BH < 0.05, "*", ""))
+  bg <- stats::aggregate(Share_other ~ Time, d, function(x) x[1])
+  p <- ggplot2::ggplot(d, ggplot2::aes(Time, Share_usage_changed, fill = Data_set)) +
     ggplot2::geom_col(position = ggplot2::position_dodge(width = 0.8), width = 0.74) +
-    ggplot2::geom_text(ggplot2::aes(label = scales::comma(n)), position = ggplot2::position_dodge(width = 0.8), vjust = -0.4, size = 3, colour = EF_INK) +
-    ggplot2::scale_fill_manual(values = stats::setNames(c("#C9CED3", "#9DBBE3", "#1F4E89"), lv)) +
-    ggplot2::scale_y_sqrt(labels = scales::comma, expand = ggplot2::expansion(mult = c(0, 0.1))) +
-    ggplot2::labs(title = "PASs with a recovery effect at each time",
-                  subtitle = sprintf("BH < %.2f; square-root axis.\nPairwise analyses use the 10 animals of that time point.", BH_FDR_STANDARD),
-                  x = "Hours of recovery", y = "PASs") +
-    theme_evs_extra() + ggplot2::guides(fill = ggplot2::guide_legend(ncol = 1))
-  pas <- tc$pas
-  sig <- pas[!is.na(pas$LRT_time_varying_padj) & pas$LRT_time_varying_padj < BH_FDR_STANDARD, , drop = FALSE]
-  lfc_cols <- paste0("LFC_", c("T0", "T2", "T4", "T8"))
-  sig <- sig[stats::complete.cases(sig[, lfc_cols]), , drop = FALSE]
+    ggplot2::geom_text(ggplot2::aes(label = lab), position = ggplot2::position_dodge(width = 0.8), vjust = -0.4, size = 3, colour = EF_INK) +
+    ggplot2::geom_errorbar(data = bg, ggplot2::aes(x = Time, ymin = Share_other, ymax = Share_other), inherit.aes = FALSE,
+                           width = 0.9, linetype = "dashed", colour = EF_INK) +
+    ggplot2::scale_fill_manual(values = stats::setNames(c(EF_ORIG, EF_EVS, "#9FB3C8"), ds_lv), name = NULL, drop = FALSE) +
+    ggplot2::scale_y_continuous(labels = scales::percent_format(accuracy = 1), expand = ggplot2::expansion(mult = c(0, 0.15))) +
+    ggplot2::labs(title = "Significant PASs that change poly(A)-site usage",
+                  subtitle = sprintf("Share of each data set's Standard calls (in genes with two or more PASs) with a usage change (PAS padj < %.2f).\nLabels: usage changes / Standard calls tested; * Fisher BH < 0.05 against the other tested PASs (dashed line).", APA_FDR),
+                  x = "Hours of recovery", y = "Standard calls with a usage change") +
+    theme_evs_extra() + ggplot2::theme(legend.position = "top")
+  ef_save(ef_combine(list(p), 1, title = "Figure A2 | Poly(A)-site usage among significant PASs"), "Figure_A2_Significant_PAS_Usage", 11, 6.2)
+}
+
+# Figure C1: genes whose recovery effect on usage differs between times.
+plot_apa_time_course_figure <- function(tc, twas_keys) {
+  g <- tc$gene
+  sig <- g[g$Time_varying, , drop = FALSE]
+  dcols <- paste0("Delta_PI_", c("T0", "T2", "T4", "T8"))
+  sig <- sig[stats::complete.cases(sig[, dcols]), , drop = FALSE]
   if (nrow(sig) < 3L) {
-    ef_save(ef_combine(list(ef_tag(pT + ggplot2::labs(caption = sprintf("Time-varying effect (LRT): %d PASs at BH < %.2f; no heatmap.", nrow(sig), BH_FDR_STANDARD)), "A")), 1,
-                       title = "Figure C1 | Joint time-course model across all 40 animals (~ time + recovery + time:recovery)"),
-            "Figure_C1_Time_Course", 9, 6.5)
-    return(invisible(TRUE))
+    message("APA time course: fewer than 3 genes with a time-varying usage effect; no heatmap")
+    return(invisible(FALSE))
   }
-  sig <- utils::head(sig[order(sig$LRT_time_varying_p), , drop = FALSE], 60)
-  hm <- as.matrix(sig[, lfc_cols]); colnames(hm) <- unname(EF_TIME); rownames(hm) <- sig$feature_id
-  ord <- stats::hclust(stats::dist(hm))$order
-  hd <- data.frame(PAS = factor(rep(rownames(hm), 4), levels = rownames(hm)[ord]),
-                   Time = factor(rep(colnames(hm), each = nrow(hm)), levels = colnames(hm)), LFC = as.vector(hm))
-  tw <- sig[gene_key(sig$gene_symbol) %in% twas_keys, , drop = FALSE]
-  tw <- utils::head(tw[order(tw$LRT_time_varying_p), , drop = FALSE], 12)
-  pH <- ggplot2::ggplot(hd, ggplot2::aes(Time, PAS, fill = pmax(-2.5, pmin(2.5, LFC)))) +
+  sig <- utils::head(sig[order(sig$Gene_q), , drop = FALSE], 60)
+  hm <- as.matrix(sig[, dcols]); colnames(hm) <- unname(EF_TIME); rownames(hm) <- sig$Gene_unit
+  ord <- if (nrow(hm) > 2) stats::hclust(stats::dist(hm))$order else seq_len(nrow(hm))
+  hd <- data.frame(Gene = factor(rep(rownames(hm), 4), levels = rownames(hm)[ord]),
+                   Time = factor(rep(colnames(hm), each = nrow(hm)), levels = colnames(hm)), dPI = as.vector(hm))
+  # Every row labelled by gene; chromosome added where a symbol occurs twice;
+  # † marks a 3'aTWAS gene.
+  sy <- sig$Gene; rl <- ifelse(duplicated(sy) | duplicated(sy, fromLast = TRUE),
+                               paste0(sy, " (", sub("^[^|]*\\|([^|]*)\\|.*$", "\\1", sig$Gene_unit), ")"), sy)
+  rl <- ifelse(gene_key(sy) %in% twas_keys, paste0(rl, " †"), rl); names(rl) <- sig$Gene_unit
+  lim <- max(abs(hm), na.rm = TRUE); lim <- if (is.finite(lim) && lim > 0) lim else 0.1
+  pH <- ggplot2::ggplot(hd, ggplot2::aes(Time, Gene, fill = dPI)) +
     ggplot2::geom_tile() +
-    ggplot2::scale_fill_gradient2(low = EF_PROX, mid = "white", high = EF_DIST, midpoint = 0, limits = c(-2.5, 2.5),
-                                  name = "log2 fold change\n(recovery vs control)") +
-    ggplot2::scale_x_discrete(expand = c(0, 0)) + ggplot2::coord_cartesian(clip = "off") +
-    ggplot2::labs(title = "Recovery effects that change over time",
-                  subtitle = sprintf("%d PASs with the strongest time-by-recovery interaction\n(of %d at BH < %.2f), clustered. † = 3'aTWAS gene.",
-                                     nrow(sig), tc$summary$Time_varying_LRT[1], BH_FDR_STANDARD),
+    ggplot2::scale_fill_gradient2(low = EF_PROX, mid = "white", high = EF_DIST, midpoint = 0, limits = c(-lim, lim),
+                                  name = "Change in usage-weighted\nPAS position\n(recovery - control)") +
+    ggplot2::scale_x_discrete(expand = c(0, 0)) + ggplot2::scale_y_discrete(labels = function(x) rl[x], position = "right") +
+    ggplot2::labs(title = "Poly(A)-site usage shifts that change over recovery",
+                  subtitle = sprintf("All 40 animals, DEXSeq time-by-recovery interaction (3 df). %d genes with the strongest interaction\n(of %d at gene q < %.2f), clustered. Orange: toward distal sites; blue: toward proximal sites. † = 3'aTWAS gene.",
+                                     nrow(sig), sum(g$Time_varying), APA_FDR),
                   x = "Hours of recovery", y = NULL) +
-    theme_evs_extra() + ggplot2::theme(axis.text.y = ggplot2::element_blank(), axis.ticks.y = ggplot2::element_blank(),
-                                       panel.grid = ggplot2::element_blank(), axis.line = ggplot2::element_blank(),
-                                       legend.position = "right", legend.title = ggplot2::element_text(size = 9),
-                                       plot.margin = ggplot2::margin(10, 90, 8, 10))
-  if (nrow(tw)) pH <- pH + ggrepel::geom_text_repel(
-    data = data.frame(PAS = factor(tw$feature_id, levels = rownames(hm)[ord]), lab = paste0(tw$gene_symbol, " †")),
-    ggplot2::aes(x = 4.5, y = PAS, label = lab), inherit.aes = FALSE, hjust = 0, nudge_x = 0.25, direction = "y",
-    xlim = c(4.6, NA), size = 2.9, fontface = "italic", colour = EF_INK, segment.colour = EF_AX, segment.size = 0.3,
-    min.segment.length = 0, max.overlaps = Inf, seed = 5)
-  ef_save(ef_combine(list(ef_tag(pT, "A"), ef_tag(pH, "B")), 2, widths = c(1, 1.25),
-                     title = "Figure C1 | Joint time-course model across all 40 animals (~ time + recovery + time:recovery)"),
-          "Figure_C1_Time_Course", 13.5, 7)
+    theme_evs_extra() + ggplot2::theme(axis.text.y = ggplot2::element_text(size = 6.6, face = "italic", colour = EF_INK),
+                                       axis.ticks.y = ggplot2::element_blank(), panel.grid = ggplot2::element_blank(),
+                                       axis.line = ggplot2::element_blank(), legend.position = "left",
+                                       legend.title = ggplot2::element_text(size = 9))
+  ef_save(ef_combine(list(pH), 1, title = "Figure C1 | Time course of poly(A)-site usage across all 40 animals"),
+          "Figure_C1_Time_Course", 10, 11)
 }
 
 # =============================================================================
@@ -5816,13 +5549,11 @@ plot_time_course_figure <- function(tc, twas_keys) {
 #   disjoint halves of the animals: each method on half A; half B defines a
 #   reference independent of EVS, the PASs at BH < 0.10 in both DESeq2 default
 #   and edgeR). Tables Table_External_*.csv.
-# Settings: SEQUENCE_SPLIT_BOOT [19] bootstrap data sets per analysis (0 = skip),
-#   SEQUENCE_EXTERNAL [1], SEQUENCE_EXTERNAL_WTTS (GSE100349 table, default
-#   data/), SEQUENCE_REPLICATION_SPLITS [10].
+# Sizes: 19 bootstrap data sets per analysis, 10 replication splits. Input:
+#   data/GSE100349_Expression_table_WTTS-seq_rat.txt.gz.
 # =============================================================================
-SPLIT_BOOT <- extra_int("SEQUENCE_SPLIT_BOOT", 19L)
-EXTERNAL_ON <- !identical(Sys.getenv("SEQUENCE_EXTERNAL", "1"), "0")
-REPL_N <- extra_int("SEQUENCE_REPLICATION_SPLITS", 10L)
+SPLIT_BOOT <- 19L
+REPL_N <- 10L
 split_boot_rows <- list()
 
 # ---- comparators ----------------------------------------------------------------
@@ -5835,7 +5566,7 @@ comparator_fits <- function(y, coldata) {
   dds <- DESeq2::DESeqDataSetFromMatrix(y, colData = cd, design = make_design_formula(cd))
   dds <- suppressMessages(DESeq2::DESeq(dds, quiet = TRUE))
   r <- DESeq2::results(dds, contrast = c("condition", "trt", "untrt"), alpha = BH_FDR_STANDARD)
-  sh <- tryCatch(DESeq2::lfcShrink(dds, coef = get_condition_coef(dds), type = SHRINK_METHOD, quiet = TRUE)$log2FoldChange,
+  sh <- tryCatch(DESeq2::lfcShrink(dds, coef = get_condition_coef(dds), type = "apeglm", quiet = TRUE)$log2FoldChange,
                  error = function(e) rep(NA_real_, nrow(r)))
   X <- stats::model.matrix(make_design_formula(cd), cd)
   d <- edgeR::calcNormFactors(edgeR::DGEList(counts = y), method = "TMM")
@@ -6066,7 +5797,6 @@ split_bootstrap <- function(label, y_obs, coldata, d0, seed) {
 }
 
 run_split_bootstrap <- function() {
-  if (SPLIT_BOOT < 1L) { extra_note("Pooled-versus-split bootstrap skipped (SEQUENCE_SPLIT_BOOT=0)."); return(invisible(NULL)) }
   for (i in seq_len(nrow(comparison_table))) {
     cmp <- comparison_table$comparison_name[i]
     reg <- paper_registry[[registry_key(cmp, "vst_evs")]]
@@ -6099,11 +5829,10 @@ ext_summary_rows <- function(dataset, contrast, a) {
 }
 
 run_external_validation <- function() {
-  if (!EXTERNAL_ON) { extra_note("External validation skipped (SEQUENCE_EXTERNAL=0)."); return(invisible(NULL)) }
   summ <- list(); repl <- list()
   save_summ <- function() if (length(summ)) save_csv(dplyr::bind_rows(summ), file.path(summary_table_dir, "Table_External_Discoveries.csv"))
   # GSE100349: rat WTTS-seq, Control vs OB.
-  p1 <- external_path("SEQUENCE_EXTERNAL_WTTS", "GSE100349_Expression_table_WTTS-seq_rat.txt.gz")
+  p1 <- external_path("GSE100349_Expression_table_WTTS-seq_rat.txt.gz")
   if (is.na(p1)) extra_note("External GSE100349: file not found (data/GSE100349_Expression_table_WTTS-seq_rat.txt.gz)") else tryCatch({
     x <- read_external_counts(p1, "mapped reads$")
     expected <- c(sprintf("Rat-Control%d-WTTS mapped reads", 1:4), sprintf("Rat-OB%d-WTTS mapped reads", 1:4))
@@ -6177,23 +5906,23 @@ run_external_validation <- function() {
 # then replicates 1-48 in order). The replicates rejected by the original
 # authors are removed (WT 21, 22, 25, 28, 34, 36; snf2 6, 13, 25, 35), leaving
 # 42 WT and 44 snf2 clean replicates.
-#   Benchmark (SEQUENCE_YEAST_SUBSAMPLES [30]): each repetition draws 5 WT and
+#   Benchmark (30 repetitions): each repetition draws 5 WT and
 #     5 snf2 replicates and runs every method on them (the full EVS procedure,
 #     the Original, DESeq2 default, edgeR robust QL). The truth comes from the
 #     remaining, held-out replicates (37 WT, 39 snf2), so it is independent of
 #     the data tested: genes at BH < 0.05 in both DESeq2 default and edgeR
 #     robust QL; "large" truth additionally requires |DESeq2 log2FC| >= 1. A call
 #     is false if the gene is not in the truth or its sign disagrees.
-#   Null (SEQUENCE_YEAST_NULL_SPLITS [30]): 10 clean WT replicates drawn at
+#   Null (30 splits): 10 clean WT replicates drawn at
 #     random and split 5 vs 5; every call is false.
 # Tables: Table_Yeast_Benchmark_All.csv, Table_Yeast_Benchmark.csv,
 #   Table_Yeast_Null_All.csv, Table_Yeast_Null.csv.
-YEAST_SUBSAMPLES <- extra_int("SEQUENCE_YEAST_SUBSAMPLES", 30L)
-YEAST_NULL_SPLITS <- extra_int("SEQUENCE_YEAST_NULL_SPLITS", 30L)
+YEAST_SUBSAMPLES <- 30L
+YEAST_NULL_SPLITS <- 30L
 YEAST_BAD <- list(WT = c(21L, 22L, 25L, 28L, 34L, 36L), Snf2 = c(6L, 13L, 25L, 35L))
 
 read_yeast <- function(name) {
-  p <- external_path(paste0("SEQUENCE_YEAST_", toupper(name)), paste0(name, "_raw.tsv"))
+  p <- external_path(paste0(name, "_raw.tsv"))
   if (is.na(p)) stop("data/", name, "_raw.tsv not found")
   d <- utils::read.delim(p, header = FALSE, quote = "", comment.char = "", stringsAsFactors = FALSE)
   if (ncol(d) != 49L) stop(name, "_raw.tsv: expected a gene ID column and 48 replicate columns")
@@ -6436,13 +6165,13 @@ write_run_records <- function() {
   f <- unlist(input_files_used)
   save_csv(data.frame(Input = names(f), Path = unname(f), Bytes = file.size(f), MD5 = unname(tools::md5sum(f))),
            file.path(info_dir, "Table_Input_Files.csv"))
-  env <- c("SEQUENCE_COMPARISONS", "SEQUENCE_EXTRA", "SEQUENCE_VALIDATION", "SEQUENCE_SIM_REPS",
-           "SEQUENCE_SIM_BASE", "SEQUENCE_NULL_SPLITS", "SEQUENCE_STABILITY_SUBSETS", "SEQUENCE_SPLIT_BOOT", "SEQUENCE_EXTERNAL",
-           "SEQUENCE_REPLICATION_SPLITS", "SEQUENCE_EXTERNAL_LIVER", "SEQUENCE_EXTERNAL_WTTS", "SEQUENCE_YEAST", "SEQUENCE_YEAST_SUBSAMPLES", "SEQUENCE_YEAST_NULL_SPLITS")
-  save_csv(data.frame(Setting = c("Build", "Started", "Finished", "Minutes", "Seed", "k method", "Shape", env),
+  save_csv(data.frame(Setting = c("Build", "Started", "Finished", "Minutes", "Seed", "Simulation replicates", "Simulation base",
+                                  "Null splits", "Leave-one-out subsets", "Bootstrap replicates", "Replication splits",
+                                  "Yeast subsamples", "Yeast null splits"),
                       Value = c(PIPELINE_BUILD, format(RUN_STARTED), format(Sys.time()),
                                 sprintf("%.1f", as.numeric(difftime(Sys.time(), RUN_STARTED, units = "mins"))),
-                                EXTRA_SEED, EVS_K_METHOD, EVS_SHAPE, Sys.getenv(env, "(default)"))),
+                                EXTRA_SEED, SIM_REPS, SIM_BASE, NULL_SPLITS, STAB_N, SPLIT_BOOT, REPL_N,
+                                YEAST_SUBSAMPLES, YEAST_NULL_SPLITS)),
            file.path(info_dir, "Table_Run_Settings.csv"))
   lock <- file.path(info_dir, "renv.lock")
   msg <- if (!requireNamespace("renv", quietly = TRUE)) "renv is not installed; no lockfile written (package versions are in Table_Package_Versions.csv)." else
@@ -6469,25 +6198,19 @@ run_additional_analyses <- function(twas_results) {
     ok
   }
   fig <- function(name, expr) tryCatch(force(expr), error = function(e) record_figure_failure(name, e))
-  if (!EXTRA_ON) {
-    extra_note("Additional analyses skipped (SEQUENCE_EXTRA=0).")
-    writeLines(extra_status, file.path(output_dir, "Additional_Analyses_Status.txt")); return(invisible(extra_results))
-  }
   stage("Comparator methods", run_comparators())
   stage("Published analysis reproduction", run_published_reproduction())
-  if (stage("APA", run_apa_analysis())) fig("Figure A1 APA", plot_apa_figure(extra_results$apa, twas_keys))
-  if (stage("Time course", run_time_course())) fig("Figure C1 time course", plot_time_course_figure(extra_results$time_course, twas_keys))
-  if (is.null(mapping)) extra_note("3'aTWAS enrichment skipped: no ortholog mapping") else
-    if (stage("3'aTWAS enrichment", run_twas_enrichment(mapping))) fig("Figure T1 3'aTWAS enrichment", plot_twas_enrichment_figure(extra_results$enrichment))
-  if (VALIDATION_ON) {
-    if (stage("Validation 1 simulation", run_simulation_validation())) fig("Figure V1 simulation", plot_simulation_figure(extra_results$simulation))
-    stage("Validation 2 real-data null splits", run_null_split_validation())
-    stage("Validation 3 leave one animal out", run_stability_validation())
-    stage("Pooled-versus-split bootstrap", run_split_bootstrap())
-    stage("External validation", run_external_validation())
-    if (!identical(Sys.getenv("SEQUENCE_YEAST", "1"), "0") && stage("Yeast 48-replicate benchmark", run_yeast_benchmark()))
-      fig("Figure V4 yeast ROC", plot_yeast_roc_figure())
-  } else extra_note("Validation stages skipped (SEQUENCE_VALIDATION=0).")
+  if (stage("APA", run_apa_analysis())) {
+    fig("Figure A1 APA", plot_apa_figure(extra_results$apa, twas_keys))
+    fig("Figure A2 significant PAS usage", plot_apa_significant_sites_figure(extra_results$apa$significant_sites))
+  }
+  if (stage("APA time course", run_apa_time_course())) fig("Figure C1 APA time course", plot_apa_time_course_figure(extra_results$apa_time, twas_keys))
+  if (stage("Validation 1 simulation", run_simulation_validation())) fig("Figure V1 simulation", plot_simulation_figure(extra_results$simulation))
+  stage("Validation 2 real-data null splits", run_null_split_validation())
+  stage("Validation 3 leave one animal out", run_stability_validation())
+  stage("Pooled-versus-split bootstrap", run_split_bootstrap())
+  stage("External validation", run_external_validation())
+  if (stage("Yeast 48-replicate benchmark", run_yeast_benchmark())) fig("Figure V4 yeast ROC", plot_yeast_roc_figure())
   writeLines(extra_status, file.path(output_dir, "Additional_Analyses_Status.txt"))
   invisible(extra_results)
 }
@@ -6554,20 +6277,23 @@ if (nrow(overall_summary) > 0L) {
 }
 
 write_methods_note()
-# Split maps redrawn with the Leading Edge Standard calls as labels.
+# Split maps redrawn with the EVS Standard calls (both parts) marked.
 for (inp in kp_split_inputs) tryCatch({
   sig <- character(0)
   for (reg in paper_registry) {
     le_res <- reg$analysis_results$leading_edge_dataset$results
+    re_res <- reg$analysis_results$remainder_dataset$results
     if (is.null(le_res) || !nrow(le_res)) next
     ids_r <- as.character(le_res$feature_id)
     # the registry entry whose Leading Edge is this split (zero-count rows aside)
-    if (all(ids_r %in% inp$le_ids) && length(ids_r) >= 0.95 * length(inp$le_ids))
+    if (all(ids_r %in% inp$le_ids) && length(ids_r) >= 0.95 * length(inp$le_ids)) {
       sig <- ids_r[le_res$standard_flag %in% TRUE]
+      if (!is.null(re_res) && nrow(re_res)) sig <- c(sig, as.character(re_res$feature_id)[re_res$standard_flag %in% TRUE])
+    }
   }
   evs_kp_split_figure(inp$z_t, inp$z_u, inp$k, inp$p, inp$n, inp$label, inp$trt_lab, inp$ctl_lab, inp$l_t, inp$l_u, inp$ids,
                       sig_ids = sig)
-}, error = function(e) record_figure_failure(paste("k-p split map (Standard labels)", inp$label), e))
+}, error = function(e) record_figure_failure(paste("k-p split map (Standard calls)", inp$label), e))
 save_paper_volcano_panels()
 save_paper_support_figures(overall_summary)
 
@@ -6576,15 +6302,23 @@ twas_rat_genes <- character(0)
 twas_results <- run_twas_overlap_analysis()
 checkpoint_zips("Main analysis and 3'aTWAS overlap")
 
-# Additional analyses (validation, APA, 3'aTWAS enrichment, time course); see the section above.
+# Additional analyses (published reproduction, comparators, APA usage, APA time course, validation); see the section above.
 extra_out <- run_additional_analyses(twas_results)
 
 if (length(figure_failures)) save_csv(do.call(rbind, figure_failures), file.path(output_dir, "Figure_Failures.csv"))
 write_run_records()
 
+# Remove any empty folders left in the output (only inside this run's output).
+remove_empty_dirs <- function(root) {
+  d <- list.dirs(root, recursive = TRUE, full.names = TRUE)
+  d <- d[order(-nchar(d))]                      # deepest first
+  for (x in setdiff(d, root)) if (!length(list.files(x, all.files = TRUE, no.. = TRUE))) unlink(x, recursive = TRUE, force = TRUE)   # x is empty
+  invisible(NULL)
+}
 figure_zip <- create_all_figures_zip()
 table_zip <- create_all_tables_zip()
 dataset_zips <- create_dataset_zips()
+remove_empty_dirs(output_dir)
 
 # Replace the previous final output only now that the run is complete. The
 # previous output is moved aside first and removed only after the new output is
