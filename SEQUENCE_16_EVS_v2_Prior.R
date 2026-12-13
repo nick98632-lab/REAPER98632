@@ -1437,11 +1437,10 @@ create_all_tables_zip <- function() {
   }
 
   add_if_exists(file.path(summary_table_dir, "Table_DE_Method_Counts.csv"))
-  add_if_exists(file.path(summary_table_dir, "Table_EVS_PCA_Evidence.csv"))
   add_if_exists(file.path(summary_table_dir, "Table_EVS_Trend_K.csv"))
   add_if_exists(file.path(summary_table_dir, "Table_Shrinkage_Prior.csv"))
   for (f in list.files(summary_table_dir, pattern = "^Table_EVS_(Trend_K_Scan|Calls_K_Scan|Calls_K_Bracket|Regimes|KP_FitGain)_.*\\.csv$", full.names = TRUE)) add_if_exists(f)
-  for (f in list.files(summary_table_dir, pattern = "^Table_(Validation|V2|V3|APA|Comparator|Split_Bootstrap|External|Design|Dispersion|Published|Yeast|Independent_Filtering|Trend_Centre|HBFSS_Groups|Cauchy_Prior|Shrinkage_Stability)_?.*\\.csv$", full.names = TRUE)) add_if_exists(f)
+  for (f in list.files(summary_table_dir, pattern = "^Table_(Validation|V2|V3|APA|Comparator|Split_Bootstrap|External|Design|Dispersion|Published|Yeast|Independent_Filtering|Trend_Centre|HBFSS_Groups|Cauchy_Prior|Shrinkage_Stability|EVS_PCA_Evidence)_?.*\\.csv$", full.names = TRUE)) add_if_exists(f)
   for (f in list.files(file.path(output_dir, "Run_Info"), full.names = TRUE)) add_if_exists(f)
   # Per-PAS results of the Original, EVS views and published reproduction only
   # (the comparators' per-PAS tables stay in the output folder).
@@ -2147,11 +2146,13 @@ evs_kp_split_figure <- function(z_t, z_u, k, p, n, label, trt_lab, ctl_lab, l_t 
   ttl <- sprintf("%s: EVS split at corner k = %s, curvature p = %s", comparison_label(label), format(k, big.mark = ","), format(p))
   sub_t <- sprintf("Leading Edge %s · Remainder %s of %s PASs\nJoint: within k in both conditions (always Leading Edge) or below k in both (always Remainder).\nDisjoint PASs join the Leading Edge outside the curve.%s",
                    format(sum(le), big.mark = ","), format(sum(!le), big.mark = ","), format(n, big.mark = ","),
-                   if (is.null(sig_ids)) "" else sprintf(" Black: EVS Standard calls (%s Leading Edge, %s Remainder).",
+                   if (is.null(sig_ids)) "" else sprintf(" Black outline: EVS Standard calls (%s Leading Edge, %s Remainder).",
                                                          format(n_std_le, big.mark = ","), format(n_std - n_std_le, big.mark = ",")))
   g <- ggplot2::ggplot(d, ggplot2::aes(x, y)) +
     ggplot2::geom_point(ggplot2::aes(colour = cls), size = 0.45, alpha = 0.85, stroke = 0) +
-    ggplot2::geom_point(data = d[d$std, , drop = FALSE], colour = "black", size = 0.9, stroke = 0) +
+    ggplot2::geom_point(data = d[d$std, , drop = FALSE], ggplot2::aes(fill = cls), shape = 21, colour = "black",
+                        size = 1.5, stroke = 0.35) +
+    ggplot2::scale_fill_manual(values = COL, guide = "none") +
     ggplot2::annotate("segment", x = t, xend = t, y = t, yend = zmax, linetype = "dashed", linewidth = 0.35) +
     ggplot2::annotate("segment", x = t, xend = zmax, y = t, yend = t, linetype = "dashed", linewidth = 0.35) +
     ggplot2::geom_path(data = curve, ggplot2::aes(x, y), linewidth = 1.1, colour = "#111111") +
@@ -2166,6 +2167,7 @@ evs_kp_split_figure <- function(z_t, z_u, k, p, n, label, trt_lab, ctl_lab, l_t 
     ggplot2::theme_classic(base_size = 12) +
     ggplot2::theme(plot.title = ggplot2::element_text(face = "bold"), plot.subtitle = ggplot2::element_text(size = 9.5, colour = "#444444"),
                    legend.position = c(0.99, 0.99), legend.justification = c(1, 1),
+                   legend.text = ggplot2::element_text(size = 9), legend.key.height = ggplot2::unit(0.42, "cm"),
                    legend.background = ggplot2::element_rect(fill = grDevices::adjustcolor("white", 0.92), colour = "#DDDDDD"))
   fig_dir <- file.path(paper_fig_dir, "EVS_KP"); dir.create(fig_dir, recursive = TRUE, showWarnings = FALSE)
   if (is.null(l_t) || is.null(l_u)) {
@@ -2173,11 +2175,11 @@ evs_kp_split_figure <- function(z_t, z_u, k, p, n, label, trt_lab, ctl_lab, l_t 
     return(invisible(TRUE))
   }
   # Panel A: the same PASs on their |PC1| loadings (the scores the ranks come
-  # from), same colours; EVS Standard calls in black.
+  # from), same colours; EVS Standard calls outlined in black.
   dl <- data.frame(x = l_u, y = l_t, cls = factor(cls, levels = lev),
                    std = if (is.null(ids) || is.null(sig_ids)) FALSE else ids %in% sig_ids)
   dl <- dl[order(dl$cls), ]
-  lab_note <- if (is.null(sig_ids)) "coloured as in B" else "coloured as in B; black: EVS Standard calls"
+  lab_note <- if (is.null(sig_ids)) "coloured as in B" else "coloured as in B; black outline: EVS Standard calls"
   # Square-root axes; they end at the 99.9th percentile of the loadings so a
   # few extreme PASs do not compress the plot (the number beyond is stated).
   lim_l <- stats::quantile(c(l_t, l_u), 0.999, na.rm = TRUE) * 1.08
@@ -2185,7 +2187,9 @@ evs_kp_split_figure <- function(z_t, z_u, k, p, n, label, trt_lab, ctl_lab, l_t 
   if (n_out > 0) lab_note <- paste0(lab_note, sprintf("; %d beyond the axes", n_out))
   gA <- ggplot2::ggplot(dl, ggplot2::aes(x, y)) +
     ggplot2::geom_point(ggplot2::aes(colour = cls), size = 0.45, alpha = 0.85, stroke = 0) +
-    ggplot2::geom_point(data = dl[dl$std, , drop = FALSE], colour = "black", size = 0.9, stroke = 0) +
+    ggplot2::geom_point(data = dl[dl$std, , drop = FALSE], ggplot2::aes(fill = cls), shape = 21, colour = "black",
+                        size = 1.5, stroke = 0.35) +
+    ggplot2::scale_fill_manual(values = COL, guide = "none") +
     ggplot2::scale_colour_manual(values = COL, breaks = rev(lev), labels = rev(labs), name = NULL, drop = FALSE) +
     ggplot2::scale_x_continuous(trans = "sqrt", expand = c(0, 0)) +
     ggplot2::scale_y_continuous(trans = "sqrt", expand = c(0, 0)) +
@@ -3459,9 +3463,9 @@ run_one_evs_track <- function(comparison_name, track_key, count_matrix, coldata,
   }
 
   tryCatch(shrinkage_stability_table(analysis_results, comparison_name),
-           error = function(e) message("[", comparison_name, "] shrinkage stability table failed: ", conditionMessage(e)))
+           error = function(e) extra_fail(comparison_name, " shrinkage stability table failed: ", conditionMessage(e)))
   tryCatch(cauchy_prior_fit_test(analysis_results, comparison_name),
-           error = function(e) message("[", comparison_name, "] Cauchy prior fit test failed: ", conditionMessage(e)))
+           error = function(e) extra_fail(comparison_name, " Cauchy prior fit test failed: ", conditionMessage(e)))
   reg <- paper_registry[[registry_key(comparison_name, track_key)]]
   reg$analysis_results <- analysis_results
   paper_registry[[registry_key(comparison_name, track_key)]] <<- reg
@@ -3932,6 +3936,71 @@ pc1_loading_energy_pct <- function(original_fit, feature_ids) {
   100 * sum(load[ids]^2, na.rm = TRUE) / denom
 }
 
+build_evs_pca_evidence_table <- function(comparison_name) {
+  rows <- list()
+
+  for (track_key in EVS_TRACK) {
+    obj <- paper_registry[[registry_key(comparison_name, track_key)]]
+    if (is.null(obj) || is.null(obj$evs)) next
+
+    original_mat <- pca_track_matrix(obj, "raw_dataset")
+    original_stats <- pca_variance_stats(original_mat, obj$coldata)
+    if (is.null(original_stats)) next
+
+    track_rows <- list()
+
+    for (dataset_key in c("raw_dataset", "leading_edge_dataset", "remainder_dataset")) {
+      mat <- pca_track_matrix(obj, dataset_key)
+      st <- pca_variance_stats(mat, obj$coldata)
+      if (is.null(st)) next
+
+      energy <- pc1_loading_energy_pct(original_stats$fit, rownames(mat))
+      dataset_label <- c(
+        raw_dataset = "Orig",
+        leading_edge_dataset = "Lead",
+        remainder_dataset = "Rem"
+      )[[dataset_key]]
+
+      track_rows[[dataset_key]] <- data.frame(
+        Comparison = comparison_name,
+        Track = unname(track_short[track_key]),
+        Dataset = dataset_label,
+        PAS_n = nrow(mat),
+        PCA_PAS_n = st$n_features_pca,
+        PC1_explained_pct = 100 * st$pc1_fraction,
+        PC2_explained_pct = 100 * st$pc2_fraction,
+        PC1_eigenvalue = st$pc1_var,
+        PC1_eigenvalue_retained_pct = 100 * st$pc1_var / original_stats$pc1_var,
+        Original_PC1_loading_energy_pct = energy,
+        Centroid_distance_PC1_PC2 = st$centroid_distance,
+        Within_group_RMS_PC1_PC2 = st$within_group_rms,
+        Separation_ratio = st$separation_ratio,
+        stringsAsFactors = FALSE
+      )
+    }
+
+    track_tbl <- dplyr::bind_rows(track_rows)
+
+    # Lead and Rem form a partition of the Original feature set. Their shares of
+    # Original PC1 squared-loading energy must therefore sum to 100% apart from
+    # floating-point tolerance. This assertion catches membership or ID errors.
+    lr <- track_tbl[track_tbl$Dataset %in% c("Lead", "Rem"), , drop = FALSE]
+    if (nrow(lr) == 2L && all(is.finite(lr$Original_PC1_loading_energy_pct))) {
+      energy_sum <- sum(lr$Original_PC1_loading_energy_pct)
+      if (abs(energy_sum - 100) > 1e-6) {
+        stop(
+          comparison_name, " ", unname(track_short[track_key]),
+          ": Lead + Rem Original-PC1 loading energy did not sum to 100%."
+        )
+      }
+    }
+
+    rows[[length(rows) + 1L]] <- track_tbl
+  }
+
+  if (!length(rows)) data.frame() else dplyr::bind_rows(rows)
+}
+
 pca_track_matrix <- function(registry_obj, dataset_key) {
   if (is.null(registry_obj) || is.null(registry_obj$evs)) return(NULL)
   evs <- registry_obj$evs
@@ -4048,74 +4117,8 @@ compute_pca_support_plot <- function(value_df, coldata, short_title,
     )
 }
 
-build_evs_pca_evidence_table <- function(comparison_name) {
-  rows <- list()
-
-  for (track_key in EVS_TRACK) {
-    obj <- paper_registry[[registry_key(comparison_name, track_key)]]
-    if (is.null(obj) || is.null(obj$evs)) next
-
-    original_mat <- pca_track_matrix(obj, "raw_dataset")
-    original_stats <- pca_variance_stats(original_mat, obj$coldata)
-    if (is.null(original_stats)) next
-
-    track_rows <- list()
-
-    for (dataset_key in c("raw_dataset", "leading_edge_dataset", "remainder_dataset")) {
-      mat <- pca_track_matrix(obj, dataset_key)
-      st <- pca_variance_stats(mat, obj$coldata)
-      if (is.null(st)) next
-
-      energy <- pc1_loading_energy_pct(original_stats$fit, rownames(mat))
-      dataset_label <- c(
-        raw_dataset = "Orig",
-        leading_edge_dataset = "Lead",
-        remainder_dataset = "Rem"
-      )[[dataset_key]]
-
-      track_rows[[dataset_key]] <- data.frame(
-        Comparison = comparison_name,
-        Track = unname(track_short[track_key]),
-        Dataset = dataset_label,
-        PAS_n = nrow(mat),
-        PCA_PAS_n = st$n_features_pca,
-        PC1_explained_pct = 100 * st$pc1_fraction,
-        PC2_explained_pct = 100 * st$pc2_fraction,
-        PC1_eigenvalue = st$pc1_var,
-        PC1_eigenvalue_retained_pct = 100 * st$pc1_var / original_stats$pc1_var,
-        Original_PC1_loading_energy_pct = energy,
-        Centroid_distance_PC1_PC2 = st$centroid_distance,
-        Within_group_RMS_PC1_PC2 = st$within_group_rms,
-        Separation_ratio = st$separation_ratio,
-        stringsAsFactors = FALSE
-      )
-    }
-
-    track_tbl <- dplyr::bind_rows(track_rows)
-
-    # Lead and Rem form a partition of the Original feature set. Their shares of
-    # Original PC1 squared-loading energy must therefore sum to 100% apart from
-    # floating-point tolerance. This assertion catches membership or ID errors.
-    lr <- track_tbl[track_tbl$Dataset %in% c("Lead", "Rem"), , drop = FALSE]
-    if (nrow(lr) == 2L && all(is.finite(lr$Original_PC1_loading_energy_pct))) {
-      energy_sum <- sum(lr$Original_PC1_loading_energy_pct)
-      if (abs(energy_sum - 100) > 1e-6) {
-        stop(
-          comparison_name, " ", unname(track_short[track_key]),
-          ": Lead + Rem Original-PC1 loading energy did not sum to 100%."
-        )
-      }
-    }
-
-    rows[[length(rows) + 1L]] <- track_tbl
-  }
-
-  if (!length(rows)) data.frame() else dplyr::bind_rows(rows)
-}
-
 save_paper_pca_panels <- function() {
 
-  all_evidence <- list()
 
   for (comparison_name in as.character(comparison_table$comparison_name)) {
     plots <- list()
@@ -4163,23 +4166,14 @@ save_paper_pca_panels <- function() {
       save_grob(panel, paste0(base, ".pdf"), width = 16.5, height = ph)
     }
 
+    # PCA summary per view (Methods, Differential PAS abundance), including the
+    # check that the Leading Edge and Remainder shares of the Original's PC1
+    # squared loadings sum to 100%.
     evidence_tbl <- build_evs_pca_evidence_table(comparison_name)
-    if (nrow(evidence_tbl)) {
-      all_evidence[[comparison_name]] <- evidence_tbl
-      save_csv(
-        evidence_tbl,
-        file.path(output_dir, comparison_name, paste0("Table_", comparison_name, "_EVS_PCA_Evidence.csv"))
-      )
-    }
-
+    if (nrow(evidence_tbl)) all_evidence[[comparison_name]] <- evidence_tbl
   }
-
-  evidence_all <- if (length(all_evidence)) dplyr::bind_rows(all_evidence) else data.frame()
-  if (nrow(evidence_all)) {
-    save_csv(evidence_all, file.path(summary_table_dir, "Table_EVS_PCA_Evidence.csv"))
-  }
-
-  invisible(evidence_all)
+  if (length(all_evidence)) save_csv(dplyr::bind_rows(all_evidence), file.path(summary_table_dir, "Table_EVS_PCA_Evidence.csv"))
+  invisible(TRUE)
 }
 
 build_discovery_long_table <- function(summary_df) {
@@ -5389,7 +5383,7 @@ plot_apa_figure <- function(apa, twas_keys) {
     ggplot2::scale_x_continuous(limits = c(-1.55 * xr, 1.55 * xr), breaks = pretty(c(-xr, xr)), expand = ggplot2::expansion(mult = 0.01)) +
     ggplot2::labs(title = "Recovery shifts which poly(A) site is used",
                   subtitle = sprintf("%s. Each dot is a gene with two or more PASs (DEXSeq). Coloured: gene q < %.2f.\nLabelled: the 8 most significant named genes and the 3'aTWAS genes. Circled: 3'aTWAS gene.", EF_TIME[cmp], APA_FDR),
-                  x = "<-  Toward proximal sites (shorter 3' end)      Change in usage-weighted PAS position      Toward distal sites (longer 3' end)  ->",
+                  x = "Change in usage-weighted PAS position (recovery - control)\n<- toward proximal sites (shorter 3' end)        toward distal sites (longer 3' end) ->",
                   y = expression(-log[10]~italic(q)[gene])) +
     theme_evs_extra()
   if (nrow(ring)) pV <- pV + ggplot2::geom_point(data = ring, shape = 21, size = 3.2, colour = EF_INK, fill = NA, stroke = 0.6)
@@ -5459,6 +5453,7 @@ plot_apa_figure <- function(apa, twas_keys) {
 plot_apa_significant_sites_figure <- function(enr) {
   if (is.null(enr) || !nrow(enr)) return(invisible(FALSE))
   ds_lv <- c("Original", "EVS", "Published k = 5,000")
+  none <- setdiff(unique(enr$Comparison), enr$Comparison[enr$Significant_PAS_tested > 0])
   d <- enr[enr$Significant_PAS_tested > 0, , drop = FALSE]
   if (!nrow(d)) return(invisible(FALSE))
   d$Time <- factor(EF_TIME[d$Comparison], levels = unname(EF_TIME))
@@ -5471,11 +5466,14 @@ plot_apa_significant_sites_figure <- function(enr) {
     ggplot2::geom_errorbar(data = bg, ggplot2::aes(x = Time, ymin = Share_other, ymax = Share_other), inherit.aes = FALSE,
                            width = 0.9, linetype = "dashed", colour = EF_INK) +
     ggplot2::scale_fill_manual(values = stats::setNames(c(EF_ORIG, EF_EVS, "#9FB3C8"), ds_lv), name = NULL, drop = FALSE) +
+    ggplot2::scale_x_discrete(drop = FALSE) +
     ggplot2::scale_y_continuous(labels = scales::percent_format(accuracy = 1), expand = ggplot2::expansion(mult = c(0, 0.15))) +
     ggplot2::labs(title = "Significant PASs that change poly(A)-site usage",
                   subtitle = sprintf("Share of each data set's Standard calls (in genes with two or more PASs) with a usage change (PAS padj < %.2f).\nLabels: usage changes / Standard calls tested; * Fisher BH < 0.05 against the other tested PASs (dashed line).", APA_FDR),
                   x = "Hours of recovery", y = "Standard calls with a usage change") +
     theme_evs_extra() + ggplot2::theme(legend.position = "top")
+  if (length(none)) p <- p + ggplot2::annotate("text", x = unname(EF_TIME[none]), y = 0, label = "no Standard calls",
+                                                vjust = -0.6, size = 3.2, colour = EF_INK)
   ef_save(ef_combine(list(p), 1, title = "Figure A2 | Poly(A)-site usage among significant PASs"), "Figure_A2_Significant_PAS_Usage", 11, 6.2)
 }
 
@@ -5503,18 +5501,20 @@ plot_apa_time_course_figure <- function(tc, twas_keys) {
   pH <- ggplot2::ggplot(hd, ggplot2::aes(Time, Gene, fill = dPI)) +
     ggplot2::geom_tile() +
     ggplot2::scale_fill_gradient2(low = EF_PROX, mid = "white", high = EF_DIST, midpoint = 0, limits = c(-lim, lim),
-                                  name = "Change in usage-weighted\nPAS position\n(recovery - control)") +
+                                  trans = scales::trans_new("signed_sqrt", function(x) sign(x) * sqrt(abs(x)), function(x) sign(x) * x^2),
+                                  breaks = signif(c(-lim, -lim / 4, 0, lim / 4, lim), 2),
+                                  name = "Change in usage-weighted PAS position\n(recovery - control; square-root colour scale)") +
     ggplot2::scale_x_discrete(expand = c(0, 0)) + ggplot2::scale_y_discrete(labels = function(x) rl[x], position = "right") +
     ggplot2::labs(title = "Poly(A)-site usage shifts that change over recovery",
-                  subtitle = sprintf("All 40 animals, DEXSeq time-by-recovery interaction (3 df). %d genes with the strongest interaction\n(of %d at gene q < %.2f), clustered. Orange: toward distal sites; blue: toward proximal sites. † = 3'aTWAS gene.",
+                  subtitle = sprintf("All 40 animals, DEXSeq time-by-recovery interaction (3 df). %d genes with the strongest interaction\n(of %d at gene q < %.2f), clustered. Orange: toward distal sites; blue: toward proximal sites. † = 3'aTWAS gene.\nA gene can pass the interaction test through one PAS while its average position moves little (pale rows).",
                                      nrow(sig), sum(g$Time_varying), APA_FDR),
                   x = "Hours of recovery", y = NULL) +
     theme_evs_extra() + ggplot2::theme(axis.text.y = ggplot2::element_text(size = 6.6, face = "italic", colour = EF_INK),
                                        axis.ticks.y = ggplot2::element_blank(), panel.grid = ggplot2::element_blank(),
-                                       axis.line = ggplot2::element_blank(), legend.position = "left",
-                                       legend.title = ggplot2::element_text(size = 9))
+                                       axis.line = ggplot2::element_blank(), legend.position = "bottom",
+                                       legend.key.width = ggplot2::unit(1.6, "cm"), legend.title = ggplot2::element_text(size = 9))
   ef_save(ef_combine(list(pH), 1, title = "Figure C1 | Time course of poly(A)-site usage across all 40 animals"),
-          "Figure_C1_Time_Course", 10, 11)
+          "Figure_C1_Time_Course", 9, 12)
 }
 
 # =============================================================================
@@ -5766,7 +5766,8 @@ split_bootstrap <- function(label, y_obs, coldata, d0, seed) {
   mu <- mu[ok, , drop = FALSE]; bm <- bm[ok]
   f <- DESeq2::dispersionFunction(d0)
   tau2 <- S4Vectors::metadata(d0)$evs_prior_var; if (is.null(tau2)) tau2 <- attr(f, "dispPriorVar")   # the prior variance the analysis used
-  if (is.null(tau2) || !is.finite(tau2) || tau2 <= 0) tau2 <- 0.25
+  if (!is.finite(obs[["gain"]])) extra_fail("Pooled-versus-split bootstrap ", label, ": observed fit gain could not be computed")
+  if (is.null(tau2) || !is.finite(tau2) || tau2 <= 0) stop("Pooled-versus-split bootstrap ", label, ": no estimated prior variance")
   set.seed(seed)
   boot <- vapply(seq_len(SPLIT_BOOT), function(b) {
     alpha <- pmin(pmax(exp(log(pmax(f(bm), 1e-8)) + stats::rnorm(length(bm), 0, sqrt(tau2))), 1e-8), 1e3)
@@ -6363,4 +6364,5 @@ if (length(figure_failures)) {
   cat("\n*** ", nrow(fail_df), " FIGURE STEP(S) FAILED - analysis tables are complete, these figures are missing: ***\n", sep = "")
   for (i in seq_len(nrow(fail_df))) cat("  ", fail_df$Step[i], ": ", fail_df$Error[i], "\n", sep = "")
   cat("See Figure_Failures.csv\n")
-} else cat("All figures generated.\n")
+} else cat("All figures generated.\n")  all_evidence <- list()
+
