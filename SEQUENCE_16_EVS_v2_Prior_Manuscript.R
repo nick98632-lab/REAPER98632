@@ -46,7 +46,9 @@ PIPELINE_BUILD <- "SEQUENCE_JOURNAL_READY_2026-12-11_FINAL"
 #   7. The published analysis reproduced (raw-count PCA, square cut at
 #      k = 5,000), compared PAS by PAS, including the paper's Table 3.
 #   8. Validation: known changes added to real RT2_ZT8 counts by binomial
-#      thinning; EVS, the Original and DESeq2 default compared (Figure V1).
+#      thinning; Standard and HBFSS calls of EVS and the Original and the
+#      Standard calls of DESeq2 default scored, and the HBFSS score, p-value
+#      and fold change compared by ROC/AUC (Figures V1 and V2).
 #   9. Run records (Run_Info: sessionInfo, package versions, input MD5s,
 #      settings, renv.lock).
 #
@@ -141,7 +143,7 @@ MANUSCRIPT_METHODS <- c(
   "",
   "## Figures",
   "",
-  "Volcano plots show the shrunken log₂ fold change against −log₁₀(empirical p) for every view of a comparison on a common vertical scale. Standard, Strong, Weak and HBFSS calls are drawn as separate markers (Standard green diamond, Strong red square, Weak blue triangle, HBFSS purple star); Standard, Strong and Weak calls are decided by their own DESeq2 tests and only placed on these axes for comparison. The HBFSS boundary, −log₁₀ p = Hτ/|log₂FC|, the HCp line and the |log₂FC| = 1 lines are drawn, and at most ten called PASs per panel are labelled by gene symbol. Further figures show the PCA summaries, each PAS's position on the two conditions' |PC1| loadings and on their rank scores, coloured by EVS class, with the chosen boundary and the EVS Standard calls of both parts marked (Figure_EVS_KP_Split), discovery counts, the 3′aTWAS genes called in each view (Figure_TWAS_Gene_Support) and the validation (Figure V1).",
+  "Volcano plots show the shrunken log₂ fold change against −log₁₀(empirical p) for every view of a comparison on a common vertical scale. Standard, Strong, Weak and HBFSS calls are drawn as separate markers (Standard green diamond, Strong red square, Weak blue triangle, HBFSS purple star); Standard, Strong and Weak calls are decided by their own DESeq2 tests and only placed on these axes for comparison. The HBFSS boundary, −log₁₀ p = Hτ/|log₂FC|, the HCp line and the |log₂FC| = 1 lines are drawn, and at most ten called PASs per panel are labelled by gene symbol. Further figures show the PCA summaries, each PAS's position on the two conditions' |PC1| loadings and on their rank scores, coloured by EVS class, with the chosen boundary and the EVS Standard calls of both parts marked (Figure_EVS_KP_Split), discovery counts, the 3′aTWAS genes called in each view (Figure_TWAS_Gene_Support), the validation (Figures V1 and V2) and the validation on other data types (Figures G1 and G2).",
   "",
   "## 3′aTWAS overlap",
   "",
@@ -155,13 +157,18 @@ MANUSCRIPT_METHODS <- c(
   "",
   paste0(
     "Because EVS chooses its partition from the counts it tests and the Leading Edge and Remainder are BH-adjusted separately, its false discovery rate (FDR) is not guaranteed by theory and is measured empirically, on real rat counts in which the true changes are known. Following the standard design for evaluating differential analysis methods, in which counts are generated with parameters taken from a real dataset and all methods are compared on the same data [4], but without simulating counts from a parametric model, known changes are added to real counts by binomial thinning [29]. Mock comparisons in the published designs split animals of one condition at random [4, 29]; the rat design has five animals per group, so the base is the ten animals of RT2 vs ZT8, the comparison in which no method finds a Standard call, split at random into two balanced groups of five, each holding two or three animals of each original condition, so that any real RT2 vs ZT8 difference cancels between the groups (each split used once; 100 such splits exist). For a PAS given a log₂ fold change b, every count in the lower group is replaced by a Binomial(count, 2^−|b|) draw, which lowers its expected count 2^|b|-fold while keeping every other property of the real data, including its between-animal variability, dependence between PASs and departures from the negative binomial model [29]. In ten data sets no counts are changed, so every call is false; in ten further data sets 2% of PASs each receive ",
-    "|log₂FC| = 0.5, 1 and 2 with random sign. Each data set is analysed by the complete procedure (square-root ranking, k and p chosen afresh, the split and the three DESeq2 analyses; nothing is reused from the observed data), by the Original, and by DESeq2 at its default settings (own size factors, parametric trend, MAP dispersions with the 0.25 prior-variance floor, Wald test, independent filtering, apeglm), the accepted reference, all with the same Standard rule. For each method the number of false Standard calls with no true changes, and with known changes the FDR (mean false discovery proportion) and power (share of all changed PASs called, overall and by effect size), with mean ± 1.96 SE, are reported (Table_Validation_Thinning; Figure V1)."),
+    "|log₂FC| = 0.5, 1 and 2 with random sign. Each data set is analysed by the complete procedure (square-root ranking, k and p chosen afresh, the split and the three DESeq2 analyses; nothing is reused from the observed data), by the Original, and by DESeq2 at its default settings (own size factors, parametric trend, MAP dispersions with the 0.25 prior-variance floor, Wald test, independent filtering, apeglm), the accepted reference, all with the same Standard rule. Standard calls are scored for every method and HBFSS calls for the Original and EVS (DESeq2 default has no empirical null and therefore no HBFSS). For each method and call type the number of false calls with no true changes, and with known changes the FDR (mean false discovery proportion) and power (share of all changed PASs called, overall and by effect size), with mean ± 1.96 SE, are reported (Table_Validation_Thinning; Figure V1). As Xiao et al. evaluated the π-value against significance and fold change by the area under the ROC curve [26], the HBFSS score is compared with the p-value alone (−log₁₀ Wald p) and the shrunken fold change alone (|shrunken log₂FC|) for the Original and EVS, with the p-value of DESeq2 default as the reference: in each known-change data set every PAS is ranked by each score (PASs a method did not test rank last), and the receiver operating characteristic (ROC) curve against the true changes and its area under the curve (AUC; Mann–Whitney form, ties counted one half) are ",
+    "computed. The mean ROC curve (true positive rate averaged over data sets at each false positive rate) and the mean AUC ± 1.96 SE are reported (Table_Validation_AUC; Figure V2)."),
+  "",
+  "## Other data types",
+  "",
+  "To show that EVS is not specific to 3′ WTTS-Seq or to rat, the validation (Validation) is applied unchanged to three further public datasets by a separate script (SEQUENCE_EVS_Generality.R) that loads this pipeline's own functions and settings and runs none of its analysis: rat WTTS-Seq from another experiment (GEO GSE100349; Control and OB, four animals each) [30], wild-type mouse liver 3′ mRNA-seq (GEO GSE151173; six animals at each of six time points) [31, 32], and gene-level RNA-seq of Saccharomyces cerevisiae wild type (ENA PRJEB5348; 48 biological replicates, of which those rejected by the original authors' quality control, listed in their exclude.lst, are removed) [33, 34]. Groups are balanced so that any real difference between the original groups cancels: GSE100349, 4 versus 4 with two Control and two OB animals in each group; GSE151173, 6 versus 6 with one animal from each time point in each group; yeast, 5 versus 5 replicates of the same strain. For each dataset, 10 distinct random splits with no true changes and 10 with known changes added by binomial thinning (2% of features each at |log₂FC| 0.5, 1 and 2, random sign) are analysed by the complete EVS procedure, the Original and DESeq2 default, with the same Standard rule and the same call scoring and ROC/AUC as Validation (Table_Generality_Thinning and Table_Generality_AUC; Figures G1 and G2, which also show the rat sleep validation).",
   "",
   "## Software, output and reproducibility",
   "",
   paste0(
-    "The pipeline runs in R with DESeq2, apeglm, fdrtool and babelgene [4, 19, 21, 28]. The pipeline has no run-time settings: one run performs the complete analysis of all four comparisons, the published k = 5,000 reproduction and the validation. Each run writes into a staging directory that replaces the previous output directory (exports/sequence_journal_ready) only when every analysis and figure has completed; a run in which any analysis or figure fails is kept separately as exports/sequence_journal_ready_INCOMPLETE with the failures listed, and a run that stops leaves earlier results intact. The directory holds per-view result tables for every PAS, significant-site and method-count tables, the k-search tables, the apeglm prior scales, figures, a self-contained figure gallery (one HTML file with every figure embedded), two ZIP archives of all tables and all figures (SEQUENCE_ALL_TABLES, SEQUENCE_ALL_FIGURES), a tables ZIP and a figures ZIP for each data set (SEQUENCE_Original, SEQUENCE_EVS and SEQUENCE_Published_k5000, each _TABLES and _FIGURES; the tables ZIP holds the data set's full results, call counts, significant sites, 3′aTWAS genes and data-set-specific tables, the figures ZIP its volcano plots and data-set-specific figures), and a tables ZIP and a figures ZIP for the validation (SEQUENCE_VALIDATION_TABLES, SEQUENCE_VALIDATION_FIGURES). A Run_Info folder records sessionInfo(), every loaded package with its version and source, the size and MD5 checksum of every input ",
-    "file, the build, run time and validation settings, and an renv lockfile (renv.lock, restorable with renv::restore()) when renv is installed [30]. Raw data, annotations, TWAS inputs and code are never modified."),
+    "The pipeline runs in R with DESeq2, apeglm, fdrtool and babelgene [4, 19, 21, 28]. The pipeline has no run-time settings: one run performs the complete analysis of all four comparisons, the published k = 5,000 reproduction and the validation. The separate script for Other data types writes only to exports/sequence_generality (SEQUENCE_GENERALITY_TABLES and SEQUENCE_GENERALITY_FIGURES) and never alters the main output. Each run writes into a staging directory that replaces the previous output directory (exports/sequence_journal_ready) only when every analysis and figure has completed; a run in which any analysis or figure fails is kept separately as exports/sequence_journal_ready_INCOMPLETE with the failures listed, and a run that stops leaves earlier results intact. The directory holds per-view result tables for every PAS, significant-site and method-count tables, the k-search tables, the apeglm prior scales, figures, a self-contained figure gallery (one HTML file with every figure embedded), two ZIP archives of all tables and all figures (SEQUENCE_ALL_TABLES, SEQUENCE_ALL_FIGURES), a tables ZIP and a figures ZIP for each data set (SEQUENCE_Original, SEQUENCE_EVS and SEQUENCE_Published_k5000, each _TABLES and _FIGURES; the tables ZIP holds the data set's full results, call counts, significant sites, 3′aTWAS genes and data-set-specific tables, the figures ZIP its volcano plots and data-set-specific figures), and a tables ZIP and a figures ZIP for the validation ",
+    "(SEQUENCE_VALIDATION_TABLES, SEQUENCE_VALIDATION_FIGURES). A Run_Info folder records sessionInfo(), every loaded package with its version and source, the size and MD5 checksum of every input file, the build, run time and validation settings, and an renv lockfile (renv.lock, restorable with renv::restore()) when renv is installed [35]. Raw data, annotations, TWAS inputs and code are never modified."),
   "",
   "## Limitations",
   "",
@@ -197,7 +204,12 @@ MANUSCRIPT_METHODS <- c(
   "27. Cui Y, Arnold FJ, Peng F, Wang D, Li JS, Michels S, Wagner EJ, La Spada AR, Li W. Alternative polyadenylation transcriptome-wide association study identifies APA-linked susceptibility genes in brain disorders. Nature Communications. 2023;14:583. https://doi.org/10.1038/s41467-023-36311-8",
   "28. Dolgalev I. babelgene: gene orthologs for model organisms in a tidy data format. R package version 22.9; 2022. https://doi.org/10.32614/CRAN.package.babelgene",
   "29. Gerard D. Data-based RNA-seq simulations by binomial thinning. BMC Bioinformatics. 2020;21:206. https://doi.org/10.1186/s12859-020-3450-9",
-  "30. Ushey K, Wickham H. renv: project environments. R package. https://doi.org/10.32614/CRAN.package.renv"
+  "30. NCBI Gene Expression Omnibus GSE100349. WTTS-seq expression table, rat, Control and OB. https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE100349",
+  "31. Greenwell BJ, Beytebiere JR, Lamb TM, Bell-Pedersen D, Merlin C, Menet JS. Isoform-specific regulation of rhythmic gene expression by alternative polyadenylation. bioRxiv. 2020. https://doi.org/10.1101/2020.12.12.422514",
+  "32. NCBI Gene Expression Omnibus GSE151173. Investigation of diurnal polyadenylation site usage reveals differential regulation in the transcription of gene isoforms (mouse liver 3′ mRNA-seq). https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE151173",
+  "33. Gierliński M, Cole C, Schofield P, Schurch NJ, Sherstnev A, Singh V, Wrobel N, Gharbi K, Simpson GG, Owen-Hughes T, Blaxter M, Barton GJ. Statistical models for RNA-seq data derived from a two-condition 48-replicate experiment. Bioinformatics. 2015;31:3625–3630. https://doi.org/10.1093/bioinformatics/btv425",
+  "34. Schurch NJ, Schofield P, Gierliński M, Cole C, Sherstnev A, Singh V, Wrobel N, Gharbi K, Simpson GG, Owen-Hughes T, Blaxter M, Barton GJ. How many biological replicates are needed in an RNA-seq experiment and which differential expression tool should you use? RNA. 2016;22:839–851. https://doi.org/10.1261/rna.053959.115",
+  "35. Ushey K, Wickham H. renv: project environments. R package. https://doi.org/10.32614/CRAN.package.renv"
 )
 
 required_packages <- c(
@@ -1359,10 +1371,10 @@ create_dataset_zips <- function() {
 }
 
 # Validation archives: SEQUENCE_VALIDATION_TABLES.zip (Table_Validation_*) and
-# SEQUENCE_VALIDATION_FIGURES.zip (Figure V1, PNG and PDF).
+# SEQUENCE_VALIDATION_FIGURES.zip (Figures V1 and V2, PNG and PDF).
 create_validation_zips <- function() {
   sets <- list(TABLES = list.files(summary_table_dir, pattern = "^Table_Validation_.*\\.csv$", full.names = TRUE),
-               FIGURES = list.files(extra_dir, pattern = "^Figure_V1_.*\\.(png|pdf)$", full.names = TRUE))
+               FIGURES = list.files(extra_dir, pattern = "^Figure_V[0-9]_.*\\.(png|pdf)$", full.names = TRUE))
   made <- character(0)
   for (nm in names(sets)) {
     zp <- file.path(output_dir, paste0("SEQUENCE_VALIDATION_", nm, ".zip"))
@@ -4714,7 +4726,7 @@ run_twas_overlap_analysis <- function() {
 #                 compared PAS by PAS, including the paper's Table 3.
 #   Validation    Known changes added to real RT2_ZT8 counts by binomial
 #                 thinning; FDR and power of EVS, the Original and DESeq2
-#                 default.                                      Figure V1
+#                 default; ROC/AUC of the HBFSS score.     Figures V1, V2
 # =============================================================================
 
 extra_status <- character()
@@ -4918,9 +4930,14 @@ run_published_reproduction <- function() {
 #   No true changes: THIN_N random splits, counts untouched (every call is false).
 #   Known changes:   THIN_N further random splits, with thinning.
 # Each data set is analysed by the complete procedure (EVS re-chooses k and p
-# and the split; nothing is reused from the observed data), by the Original and
+# and the split; nothing is reused from the observed data), by the Original
 # and by DESeq2 default, with the same Standard rule.
-# Tables: Table_Validation_Thinning_All.csv, Table_Validation_Thinning.csv.
+# Every method's Standard calls and, for the Original and EVS, HBFSS calls are
+# scored; on the known-change data sets the HBFSS score, the p-value alone and the
+# shrunken fold change alone are compared by ROC and AUC (Xiao et al. 2014).
+# Tables: Table_Validation_Thinning_All.csv, Table_Validation_Thinning.csv,
+#   Table_Validation_AUC_All.csv, Table_Validation_AUC.csv,
+#   Table_Validation_ROC_Curves_All.csv.
 # One complete re-analysis of a count matrix with the pipeline's own rules: the
 # ranking, k by the selected method (fresh for this matrix; nothing is reused
 # from the observed data), EVS split by the selected shape, then the Original,
@@ -4967,8 +4984,17 @@ thin_counts <- function(y, g1, seed) {
   list(y = out, beta = stats::setNames(beta, rownames(y)), class = stats::setNames(cls, rownames(y)))
 }
 
-thinning_metrics <- function(f, truth) {
-  call <- f$standard_flag %in% TRUE
+VAL_LABEL <- "Rat 3\u2032 WTTS-Seq, sleep (GSE250324)"
+VAL_METHODS <- c("DESeq2 default", "Original (no EVS)", "EVS")
+VAL_COL <- c("DESeq2 default" = "#C2571A", "Original (no EVS)" = EF_ORIG, "EVS" = EF_EVS)
+VAL_SHORT <- c("DESeq2 default" = "DESeq2", "Original (no EVS)" = "Original", "EVS" = "EVS")
+VAL_CALLS <- c(Standard = "standard_flag", HBFSS = "hbfss_flag")
+VAL_SCORES <- c("HBFSS score", "p-value", "|shrunken LFC|")
+ROC_FPR_GRID <- seq(0, 1, by = 0.005)
+
+# Calls of one method and call type against the truth.
+thinning_metrics <- function(f, truth, flag) {
+  call <- f[[flag]] %in% TRUE
   b <- truth$beta[as.character(f$feature_id)]; cl <- truth$class[as.character(f$feature_id)]
   nz <- !is.na(b) & b != 0; n_true <- sum(truth$beta != 0)
   n_cls <- function(k) sum(truth$class == k)
@@ -4976,6 +5002,50 @@ thinning_metrics <- function(f, truth) {
   data.frame(Calls = sum(call), False_calls = sum(call & !nz), FDP = if (sum(call)) sum(call & !nz) / sum(call) else 0,
              Power = if (n_true) sum(call & nz) / n_true else NA_real_,
              Power_weak = tp("weak"), Power_moderate = tp("moderate"), Power_strong = tp("strong"))
+}
+
+# Standard and HBFSS calls of every method (DESeq2 default has Standard calls only).
+thinning_call_rows <- function(fl, truth) {
+  dplyr::bind_rows(lapply(names(fl), function(m) dplyr::bind_rows(lapply(names(VAL_CALLS), function(ct) {
+    if (!VAL_CALLS[[ct]] %in% names(fl[[m]])) return(NULL)
+    cbind(data.frame(Method = m, Call = ct, stringsAsFactors = FALSE), thinning_metrics(fl[[m]], truth, VAL_CALLS[[ct]]))
+  }))))
+}
+
+# ROC of a score (larger = stronger evidence) against the truth: TPR on the fixed
+# FPR grid (step 0.005) and the area under the curve (Mann-Whitney form; ties
+# count one half). Features a method did not test score lowest.
+roc_curve <- function(score, lab) {
+  score[is.na(score)] <- -Inf
+  P <- sum(lab); N <- sum(!lab)
+  if (P == 0 || N == 0) return(list(tpr = rep(NA_real_, length(ROC_FPR_GRID)), auc = NA_real_))
+  o <- order(score, decreasing = TRUE); tp <- cumsum(lab[o]); fp <- cumsum(!lab[o])
+  last <- !duplicated(score[o], fromLast = TRUE)
+  fpr <- c(0, fp[last] / N); tpr <- c(0, tp[last] / P)
+  rk <- rank(score)
+  list(tpr = stats::approx(fpr, tpr, xout = ROC_FPR_GRID, method = "constant", f = 0, ties = max, rule = 2)$y,
+       auc = (sum(rk[lab]) - P * (P + 1) / 2) / (P * N))
+}
+
+# Scores ranked: the HBFSS score (|shrunken LFC| x -log10 empirical p), the
+# p-value alone (-log10 Wald p) and the shrunken fold change alone, for the
+# Original and EVS; the p-value of DESeq2 default as the reference.
+thinning_roc <- function(fl, truth) {
+  ids <- names(truth$beta); lab <- truth$beta != 0
+  auc <- list(); cv <- list()
+  for (m in names(fl)) {
+    f <- fl[[m]]
+    sc <- list("HBFSS score" = f$HBFSS, "p-value" = -log10(f$pvalue), "|shrunken LFC|" = abs(f$lfc_shrunk))
+    if (m == "DESeq2 default") sc <- sc["p-value"]
+    for (s in names(sc)) {
+      if (is.null(sc[[s]])) next
+      v <- rep(-Inf, length(ids)); i <- match(as.character(f$feature_id), ids); v[i[!is.na(i)]] <- sc[[s]][!is.na(i)]
+      r <- roc_curve(v, lab)
+      auc[[length(auc) + 1L]] <- data.frame(Method = m, Score = s, AUC = r$auc, stringsAsFactors = FALSE)
+      cv[[length(cv) + 1L]] <- data.frame(Method = m, Score = s, FPR = ROC_FPR_GRID, TPR = r$tpr, stringsAsFactors = FALSE)
+    }
+  }
+  list(auc = dplyr::bind_rows(auc), curve = dplyr::bind_rows(cv))
 }
 
 run_thinning_validation <- function() {
@@ -4991,7 +5061,7 @@ run_thinning_validation <- function() {
                    utils::combn(smp, length(smp) %/% 2L, simplify = FALSE))   # each split once
   set.seed(THIN_SEED)
   use <- sample.int(length(splits), min(length(splits), 2L * THIN_N))
-  rows <- list()
+  rows <- list(); aucs <- list(); cvs <- list()
   for (i in seq_along(use)) {
     g1 <- splits[[use[i]]]; scn <- if (i <= THIN_N) "No true changes" else "Known changes"
     cd <- data.frame(condition = factor(ifelse(smp %in% g1, "trt", "untrt"), levels = c("untrt", "trt")), row.names = smp)
@@ -5001,65 +5071,156 @@ run_thinning_validation <- function() {
     r <- tryCatch(validation_reanalysis(truth$y, cd, lab, OrigID_Symbol),
                   error = function(e) { extra_fail(lab, " failed: ", conditionMessage(e)); NULL })
     if (is.null(r)) next
-    cf <- tryCatch(comparator_fits(truth$y, cd), error = function(e) { extra_fail(lab, " comparators failed: ", conditionMessage(e)); list() })
+    cf <- tryCatch(comparator_fits(truth$y, cd), error = function(e) { extra_fail(lab, " DESeq2 default failed: ", conditionMessage(e)); list() })
     fl <- c(list("Original (no EVS)" = r$Original, "EVS" = r$EVS), cf)
-    for (m in names(fl)) rows[[length(rows) + 1L]] <- cbind(
-      data.frame(Scenario = scn, Data_set = i, Group1 = paste(g1, collapse = ","), Method = m,
-                 k = if (m %in% c("Original (no EVS)", "EVS")) r$k else NA_integer_, stringsAsFactors = FALSE),
-      thinning_metrics(fl[[m]], truth))
+    id <- data.frame(Data = VAL_LABEL, Scenario = scn, Data_set = i, stringsAsFactors = FALSE)
+    cr <- thinning_call_rows(fl, truth)
+    rows[[length(rows) + 1L]] <- cbind(id, Group1 = paste(g1, collapse = ","), cr[, 1:2],
+                                       k = ifelse(cr$Method %in% c("Original (no EVS)", "EVS"), r$k, NA_integer_), cr[, -(1:2)])
     save_csv(dplyr::bind_rows(rows), file.path(summary_table_dir, "Table_Validation_Thinning_All.csv"))
+    if (scn == "Known changes") {
+      ro <- thinning_roc(fl, truth)
+      aucs[[length(aucs) + 1L]] <- cbind(id, ro$auc); cvs[[length(cvs) + 1L]] <- cbind(id, ro$curve)
+      save_csv(dplyr::bind_rows(aucs), file.path(summary_table_dir, "Table_Validation_AUC_All.csv"))
+      save_csv(dplyr::bind_rows(cvs), file.path(summary_table_dir, "Table_Validation_ROC_Curves_All.csv"))
+    }
     message(sprintf("[validation] %s done (%d/%d)", lab, i, length(use)))
   }
   d <- dplyr::bind_rows(rows)
   if (!nrow(d)) stop("no thinned data set could be analysed")
-  se <- function(x) { x <- x[is.finite(x)]; if (length(x) > 1L) stats::sd(x) / sqrt(length(x)) else NA_real_ }
-  s <- do.call(rbind, lapply(split(d, list(d$Scenario, d$Method), drop = TRUE), function(z) data.frame(
-    Scenario = z$Scenario[1], Method = z$Method[1], Data_sets = nrow(z),
-    Mean_calls = mean(z$Calls), Mean_false_calls = mean(z$False_calls), Max_false_calls = max(z$False_calls),
-    Data_sets_with_false_calls = sum(z$False_calls > 0),
-    FDR = if (z$Scenario[1] == "Known changes") mean(z$FDP) else NA_real_,
-    FDR_SE = if (z$Scenario[1] == "Known changes") se(z$FDP) else NA_real_,
-    Power = mean(z$Power), Power_SE = se(z$Power), Power_weak = mean(z$Power_weak), Power_moderate = mean(z$Power_moderate),
-    Power_strong = mean(z$Power_strong), stringsAsFactors = FALSE)))
-  m_lv <- c("DESeq2 default", "Original (no EVS)", "EVS")
-  s <- s[order(s$Scenario != "No true changes", match(s$Method, m_lv)), ]
+  s <- summarise_thinning(d)
   save_csv(s, file.path(summary_table_dir, "Table_Validation_Thinning.csv"))
-  extra_results$thinning <<- list(all = d, summary = s)
+  a <- dplyr::bind_rows(aucs)
+  if (nrow(a)) save_csv(summarise_auc(a), file.path(summary_table_dir, "Table_Validation_AUC.csv"))
+  extra_results$thinning <<- list(all = d, summary = s, auc = a, curve = dplyr::bind_rows(cvs))
   invisible(s)
 }
 
-# Figure V1: false calls with no true changes (A); FDR and power with known changes (B).
-plot_thinning_figure <- function(th) {
-  if (is.null(th) || !nrow(th$all)) return(invisible(FALSE))
-  m_lv <- c("DESeq2 default", "Original (no EVS)", "EVS")
-  m_col <- stats::setNames(c("#9AA5B1", EF_ORIG, EF_EVS), m_lv)
-  d <- th$all; d$Method <- factor(d$Method, levels = m_lv)
+val_se <- function(x) { x <- x[is.finite(x)]; if (length(x) > 1L) stats::sd(x) / sqrt(length(x)) else NA_real_ }
+
+# Mean over data sets for each data source, scenario, method and call type.
+summarise_thinning <- function(d) {
+  s <- do.call(rbind, lapply(split(d, list(d$Data, d$Scenario, d$Method, d$Call), drop = TRUE), function(z) data.frame(
+    Data = z$Data[1], Scenario = z$Scenario[1], Method = z$Method[1], Call = z$Call[1], Data_sets = nrow(z),
+    Mean_calls = mean(z$Calls), Mean_false_calls = mean(z$False_calls), Max_false_calls = max(z$False_calls),
+    Data_sets_with_false_calls = sum(z$False_calls > 0),
+    FDR = if (z$Scenario[1] == "Known changes") mean(z$FDP) else NA_real_,
+    FDR_SE = if (z$Scenario[1] == "Known changes") val_se(z$FDP) else NA_real_,
+    Power = mean(z$Power), Power_SE = val_se(z$Power), Power_weak = mean(z$Power_weak), Power_moderate = mean(z$Power_moderate),
+    Power_strong = mean(z$Power_strong), stringsAsFactors = FALSE)))
+  s[order(match(s$Data, unique(d$Data)), s$Scenario != "No true changes", match(s$Method, VAL_METHODS), match(s$Call, names(VAL_CALLS))), ]
+}
+
+summarise_auc <- function(a) {
+  s <- do.call(rbind, lapply(split(a, list(a$Data, a$Method, a$Score), drop = TRUE), function(z) data.frame(
+    Data = z$Data[1], Method = z$Method[1], Score = z$Score[1], Data_sets = sum(is.finite(z$AUC)),
+    AUC = mean(z$AUC, na.rm = TRUE), AUC_SE = val_se(z$AUC), stringsAsFactors = FALSE)))
+  s[order(match(s$Data, unique(a$Data)), match(s$Method, VAL_METHODS), match(s$Score, VAL_SCORES)), ]
+}
+
+# ---- validation figures: one function for one data source (V1, V2) or several (G1, G2)
+val_wrap <- function(d) factor(d$Data, levels = unique(d$Data))
+
+# Calls figure: (A) false calls with no true changes; (B) FDR and power with
+# known changes. Colour: method; shape: Standard (filled circle) or HBFSS (open
+# triangle).
+plot_validation_calls <- function(d, s, title, name, subtitle_null) {
+  combos <- c("DESeq2 default|Standard", "Original (no EVS)|Standard", "Original (no EVS)|HBFSS", "EVS|Standard", "EVS|HBFSS")
+  clab <- c("DESeq2\nStd", "Original\nStd", "Original\nHBFSS", "EVS\nStd", "EVS\nHBFSS")
+  shp <- c(Standard = 16, HBFSS = 2)
+  d$Data <- val_wrap(d); s$Data <- factor(s$Data, levels = levels(d$Data)); nd <- nlevels(d$Data)
+  d$Method <- factor(d$Method, levels = VAL_METHODS); s$Method <- factor(s$Method, levels = VAL_METHODS)
+  d$Call <- factor(d$Call, levels = names(VAL_CALLS)); s$Call <- factor(s$Call, levels = names(VAL_CALLS))
   n0 <- d[d$Scenario == "No true changes", , drop = FALSE]
-  pA <- ggplot2::ggplot(n0, ggplot2::aes(Method, False_calls, colour = Method)) +
-    ggplot2::geom_point(position = ggplot2::position_jitter(width = 0.12, height = 0, seed = 5), size = 2.2, alpha = 0.85) +
-    ggplot2::stat_summary(fun = stats::median, geom = "crossbar", width = 0.5, colour = EF_INK, linewidth = 0.3) +
-    ggplot2::scale_colour_manual(values = m_col, guide = "none") +
+  n0$Combo <- factor(paste(n0$Method, n0$Call, sep = "|"), levels = combos, labels = clab)
+  strip <- ggplot2::facet_wrap(~ Data, nrow = 1, labeller = ggplot2::label_wrap_gen(30))
+  pA <- ggplot2::ggplot(n0, ggplot2::aes(Combo, False_calls, colour = Method, shape = Call)) +
+    ggplot2::geom_point(position = ggplot2::position_jitter(width = 0.14, height = 0, seed = 5), size = 2.3, stroke = 0.9, alpha = 0.9) +
+    ggplot2::stat_summary(ggplot2::aes(group = Combo), fun = stats::median, fun.min = stats::median, fun.max = stats::median, geom = "crossbar", width = 0.55, colour = EF_INK, linewidth = 0.3) +
+    strip + ggplot2::scale_colour_manual(values = VAL_COL, drop = FALSE) + ggplot2::scale_shape_manual(values = shp, drop = FALSE) +
     ggplot2::scale_y_continuous(trans = "log1p", breaks = c(0, 1, 3, 10, 30, 100, 300, 1000)) +
-    ggplot2::labs(title = "No true changes", subtitle = sprintf("%s animals split 5 vs 5 at random (%d splits); every call is false.\nDots: data sets; bar: median.",
-                                                               sub("_", "/", THIN_BASE), nrow(n0) / length(unique(n0$Method))),
-                  x = NULL, y = "False Standard calls per data set") +
-    theme_evs_extra() + ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 20, hjust = 1))
-  s <- th$summary[th$summary$Scenario == "Known changes", , drop = FALSE]; s$Method <- factor(s$Method, levels = m_lv)
-  pB <- ggplot2::ggplot(s, ggplot2::aes(FDR, Power, colour = Method)) +
+    ggplot2::labs(title = "No true changes", subtitle = subtitle_null, x = NULL, y = "False calls per data set") +
+    theme_evs_extra() + ggplot2::theme(legend.position = "none", axis.text.x = ggplot2::element_text(size = 9, lineheight = 0.9))
+  k <- s[s$Scenario == "Known changes", , drop = FALSE]
+  k$Label <- paste(VAL_SHORT[as.character(k$Method)], ifelse(k$Call == "Standard", "Std", "HBFSS"))
+  xmax <- max(0.3, max(k$FDR + 1.96 * k$FDR_SE, na.rm = TRUE) * 1.08)
+  pB <- ggplot2::ggplot(k, ggplot2::aes(FDR, Power, colour = Method, shape = Call)) +
     ggplot2::geom_vline(xintercept = BH_FDR_STANDARD, linetype = "dashed", colour = EF_AX) +
-    ggplot2::geom_errorbar(ggplot2::aes(ymin = Power - 1.96 * Power_SE, ymax = Power + 1.96 * Power_SE), width = 0, linewidth = 0.5) +
+    ggplot2::geom_errorbar(ggplot2::aes(ymin = pmax(0, Power - 1.96 * Power_SE), ymax = pmin(1, Power + 1.96 * Power_SE)), width = 0, linewidth = 0.5) +
     ggplot2::geom_errorbarh(ggplot2::aes(xmin = pmax(0, FDR - 1.96 * FDR_SE), xmax = FDR + 1.96 * FDR_SE), height = 0, linewidth = 0.5) +
-    ggplot2::geom_point(size = 3.2) +
-    ggrepel::geom_text_repel(ggplot2::aes(label = Method), size = 3.3, show.legend = FALSE, seed = 6, box.padding = 0.5) +
-    ggplot2::scale_colour_manual(values = m_col, guide = "none") +
-    ggplot2::scale_x_continuous(labels = scales::percent_format(accuracy = 1), limits = c(0, NA)) +
-    ggplot2::scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+    ggplot2::geom_point(size = 3, stroke = 1.1) + strip +
+    ggplot2::scale_colour_manual(values = VAL_COL, drop = FALSE, name = NULL) +
+    ggplot2::scale_shape_manual(values = shp, drop = FALSE, name = NULL, labels = c(Standard = "Standard calls", HBFSS = "HBFSS calls")) +
+    ggplot2::scale_x_continuous(labels = scales::percent_format(accuracy = 1), limits = c(0, xmax)) +
+    ggplot2::scale_y_continuous(labels = scales::percent_format(accuracy = 1), limits = c(0, 1)) +
     ggplot2::labs(title = "Known changes added by binomial thinning",
-                  subtitle = sprintf("6%% of PASs changed (|log2FC| 0.5, 1, 2); %d data sets. Mean ± 1.96 SE.\nDashed line: the 10%% target FDR.", s$Data_sets[1]),
-                  x = "False discovery rate of Standard calls", y = "Power (share of true changes called)") +
-    theme_evs_extra()
-  ef_save(ef_combine(list(ef_tag(pA, "A"), ef_tag(pB, "B")), 2, widths = c(1, 1.15),
-                     title = "Figure V1 | Validation on real rat counts with known changes"), "Figure_V1_Validation", 13, 6)
+                  subtitle = sprintf("%s of features each at |log2FC| 0.5, 1 and 2. Mean \u00b1 1.96 SE over data sets; dashed line: the 10%% target FDR.",
+                                     scales::percent(THIN_FRACTION)),
+                  x = "False discovery rate", y = "Power (share of true changes called)") +
+    theme_evs_extra() + ggplot2::theme(legend.position = "bottom", legend.justification = "center", legend.box = "horizontal")
+  if (nd == 1L) pB <- pB + ggrepel::geom_text_repel(ggplot2::aes(label = Label), size = 3.3, colour = EF_INK, show.legend = FALSE,
+                                                     seed = 6, box.padding = 0.6, min.segment.length = 0)
+  g <- if (nd == 1L) ef_combine(list(ef_tag(pA, "A"), ef_tag(pB, "B")), 2, widths = c(1, 1.15), title = title) else
+    ef_combine(list(ef_tag(pA, "A"), ef_tag(pB, "B")), 1, title = title)
+  if (nd == 1L) ef_save(g, name, 14, 7) else ef_save(g, name, max(14, 4.2 * nd + 1), 11.5)
+}
+
+# ROC figure: (A) mean ROC curve over the known-change data sets (TPR averaged
+# at each FPR); (B) AUC, mean +/- 1.96 SE. Colour: method; line type / shape: score.
+plot_validation_roc <- function(cv, a, title, name) {
+  sa <- summarise_auc(a)
+  cm <- stats::aggregate(TPR ~ Data + Method + Score + FPR, data = cv, FUN = mean)
+  lv <- unique(a$Data)
+  for (nm in c("cm", "sa")) { z <- get(nm); z$Data <- factor(z$Data, levels = lv); z$Method <- factor(z$Method, levels = VAL_METHODS)
+    z$Score <- factor(z$Score, levels = VAL_SCORES); assign(nm, z) }
+  nd <- length(lv)
+  cm$Series <- factor(paste(VAL_SHORT[as.character(cm$Method)], cm$Score))
+  ser <- unique(cm[order(cm$Method, cm$Score), c("Series", "Method", "Score")])
+  ser_col <- stats::setNames(VAL_COL[as.character(ser$Method)], ser$Series)
+  ser_lty <- stats::setNames(c("HBFSS score" = "solid", "p-value" = "dashed", "|shrunken LFC|" = "dotted")[as.character(ser$Score)], ser$Series)
+  strip <- ggplot2::facet_wrap(~ Data, nrow = 1, labeller = ggplot2::label_wrap_gen(30))
+  pA <- ggplot2::ggplot(cm, ggplot2::aes(FPR, TPR, colour = Series, linetype = Series)) +
+    ggplot2::geom_abline(slope = 1, intercept = 0, colour = EF_GRID, linewidth = 0.6) +
+    ggplot2::geom_step(linewidth = 0.75, direction = "hv") + strip +
+    ggplot2::scale_colour_manual(values = ser_col, breaks = as.character(ser$Series), name = NULL) +
+    ggplot2::scale_linetype_manual(values = ser_lty, breaks = as.character(ser$Series), name = NULL) +
+    ggplot2::scale_x_continuous(labels = scales::percent_format(accuracy = 1)) +
+    ggplot2::scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+    ggplot2::coord_equal() +
+    ggplot2::labs(title = "ROC: ranking the true changes",
+                  subtitle = "Mean over the known-change data sets. Score = HBFSS score, p-value alone or shrunken fold change alone.",
+                  x = "False positive rate", y = "True positive rate") +
+    theme_evs_extra() + ggplot2::theme(legend.position = "bottom", legend.justification = "center",
+                                       legend.key.width = grid::unit(26, "pt"), legend.text = ggplot2::element_text(size = 9)) +
+    ggplot2::guides(colour = ggplot2::guide_legend(nrow = if (nd == 1L) 3 else 2), linetype = ggplot2::guide_legend(nrow = if (nd == 1L) 3 else 2))
+  pd <- ggplot2::position_dodge(width = 0.55)
+  pB <- ggplot2::ggplot(sa, ggplot2::aes(Score, AUC, colour = Method, shape = Score, group = Method)) +
+    ggplot2::geom_hline(yintercept = 0.5, linetype = "dashed", colour = EF_AX) +
+    ggplot2::geom_errorbar(ggplot2::aes(ymin = AUC - 1.96 * AUC_SE, ymax = pmin(1, AUC + 1.96 * AUC_SE)), width = 0, linewidth = 0.6, position = pd) +
+    ggplot2::geom_point(size = 3.2, stroke = 1.1, position = pd) + strip +
+    ggplot2::scale_colour_manual(values = VAL_COL, drop = FALSE, name = NULL) +
+    ggplot2::scale_shape_manual(values = c("HBFSS score" = 2, "p-value" = 16, "|shrunken LFC|" = 15), guide = "none") +
+    ggplot2::scale_x_discrete(labels = c("HBFSS score" = "HBFSS\nscore", "p-value" = "p-value", "|shrunken LFC|" = "|shrunken\nLFC|")) +
+    ggplot2::expand_limits(y = c(0.5, 1)) +
+    ggplot2::labs(title = "Area under the ROC curve",
+                  subtitle = "Mean \u00b1 1.96 SE over data sets; dashed line: chance (0.5).", x = NULL, y = "AUC") +
+    theme_evs_extra() + ggplot2::theme(legend.position = "bottom", legend.justification = "center")
+  g <- if (nd == 1L) ef_combine(list(ef_tag(pA, "A"), ef_tag(pB, "B")), 2, widths = c(1.25, 1), title = title) else
+    ef_combine(list(ef_tag(pA, "A"), ef_tag(pB, "B")), 1, title = title)
+  if (nd == 1L) ef_save(g, name, 14, 7.5) else ef_save(g, name, max(14, 4.2 * nd + 1), 12.5)
+}
+
+plot_validation_figures <- function(th) {
+  if (is.null(th) || !nrow(th$all)) return(invisible(FALSE))
+  fig <- function(n, expr) tryCatch(force(expr), error = function(e) record_figure_failure(n, e))
+  fig("Figure V1 validation calls", plot_validation_calls(th$all, th$summary,
+      "Figure V1 | Validation on real rat counts with known changes", "Figure_V1_Validation",
+      sprintf("%s animals split 5 vs 5 at random (%d splits); every call is false.\nDots and triangles: data sets; bar: median.",
+              sub("_", "/", THIN_BASE), THIN_N)))
+  if (!is.null(th$auc) && nrow(th$auc))
+    fig("Figure V2 validation ROC", plot_validation_roc(th$curve, th$auc,
+        "Figure V2 | Ranking the true changes: HBFSS score, p-value and fold change", "Figure_V2_Validation_ROC"))
+  invisible(TRUE)
 }
 
 # =============================================================================
@@ -5147,9 +5308,8 @@ run_additional_analyses <- function() {
     checkpoint_zips(name)
     ok
   }
-  fig <- function(name, expr) tryCatch(force(expr), error = function(e) record_figure_failure(name, e))
   stage("Published analysis reproduction (k = 5,000)", run_published_reproduction())
-  if (stage("Validation (binomial thinning)", run_thinning_validation())) fig("Figure V1 validation", plot_thinning_figure(extra_results$thinning))
+  if (stage("Validation (binomial thinning)", run_thinning_validation())) plot_validation_figures(extra_results$thinning)
   writeLines(extra_status, file.path(output_dir, "Additional_Analyses_Status.txt"))
   invisible(extra_results)
 }
